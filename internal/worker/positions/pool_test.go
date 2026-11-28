@@ -3,6 +3,7 @@ package positions
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -15,6 +16,24 @@ import (
 type pushFunc func(context.Context, uuid.UUID, uuid.UUID) error
 
 func (f pushFunc) RequestPosition(ctx context.Context, d, t uuid.UUID) error { return f(ctx, d, t) }
+
+type controlledTimer struct{ ch chan time.Time }
+
+func (t *controlledTimer) C() <-chan time.Time { return t.ch }
+func (t *controlledTimer) Stop() bool          { return true }
+func (t *controlledTimer) fire(now time.Time)  { t.ch <- now }
+
+type controlledPoolClock struct {
+	now    time.Time
+	timers chan *controlledTimer
+}
+
+func (c *controlledPoolClock) Now() time.Time { return c.now }
+func (c *controlledPoolClock) NewTimer(time.Duration) Timer {
+	timer := &controlledTimer{ch: make(chan time.Time, 1)}
+	c.timers <- timer
+	return timer
+}
 
 func TestQueueDeduplicatesAndDropsWithoutBlocking(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -80,6 +99,54 @@ func TestCoordinateCancelsQueuedTask(t *testing.T) {
 		require.NotEqual(t, canceled.ID, id)
 	default:
 	}
+}
+
+func TestCancelDuringRateLimitWaitClearsInFlightAndDoesNotBlock(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock := &controlledPoolClock{now: time.Now(), timers: make(chan *controlledTimer, 2)}
+	p, err := New(ctx, 1, 1, time.Second, time.Minute,
+		pushFunc(func(context.Context, uuid.UUID, uuid.UUID) error { t.Fatal("canceled task reached Push"); return nil }),
+		nil, Metrics{}, nil, clock)
+	require.NoError(t, err)
+	trip := domain.StaleTrip{ID: uuid.New(), DriverID: uuid.New()}
+	p.mu.Lock()
+	p.lastSent[trip.ID] = clock.now
+	p.mu.Unlock()
+	require.Equal(t, "queued", p.Enqueue(trip))
+	var timer *controlledTimer
+	select {
+	case timer = <-clock.timers:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not enter rate limit wait")
+	}
+	// Cancel must return while the task is held by a worker, without touching the channel.
+	p.Cancel(trip.ID)
+	timer.fire(clock.now.Add(time.Minute))
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	for {
+		p.mu.Lock()
+		_, inFlight := p.inFlight[trip.ID]
+		_, canceled := p.canceled[trip.ID]
+		p.mu.Unlock()
+		if !inFlight && !canceled {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("canceled trip retained worker state")
+		default:
+			runtime.Gosched()
+		}
+	}
+	require.Equal(t, "queued", p.Enqueue(trip))
+	p.Cancel(trip.ID)
+	cancel()
+	p.StopScanner()
+	stopCtx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	require.NoError(t, p.Stop(stopCtx))
 }
 
 func TestPoolRunsConfiguredNumberOfWorkers(t *testing.T) {

@@ -142,7 +142,7 @@ func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, 
 			"id", "user_id", "driver_id",
 			"start_latitude", "start_longitude",
 			"end_latitude", "end_longitude",
-			"price", "status", "started_at", "finished_at",
+			"price", "status", "started_at", "finished_at", "last_position_at",
 		).
 		From("trips").
 		Where(squirrel.Eq{"id": tripID}).
@@ -156,7 +156,7 @@ func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, 
 		&t.ID, &t.UserID, &t.DriverID,
 		&t.StartLatitude, &t.StartLongitude,
 		&t.EndLatitude, &t.EndLongitude,
-		&t.Price, &t.Status, &t.StartedAt, &t.FinishedAt,
+		&t.Price, &t.Status, &t.StartedAt, &t.FinishedAt, &t.LastPositionAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

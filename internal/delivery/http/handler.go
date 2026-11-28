@@ -96,6 +96,11 @@ func writeProblem(w http.ResponseWriter, r *http.Request, status int, code, deta
 	})
 }
 
+// InvalidPathParameter writes the standard problem response for generated path-parameter parsing errors.
+func (s *Server) InvalidPathParameter(w http.ResponseWriter, r *http.Request, _ error) {
+	writeProblem(w, r, http.StatusBadRequest, "invalid_request", "Invalid path parameter")
+}
+
 func internalError(w http.ResponseWriter, r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "request failed", slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.String("error", err.Error()))
 	writeProblem(w, r, http.StatusInternalServerError, "internal_error", "Internal server error")

@@ -79,7 +79,10 @@ func main() {
 	apiServer.SetPositionUsecase(positionuc.New(posRepo, txManager, workPool, nil))
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
-	generated.HandlerFromMux(apiServer, router)
+	generated.HandlerWithOptions(apiServer, generated.ChiServerOptions{
+		BaseRouter:       router,
+		ErrorHandlerFunc: apiServer.InvalidPathParameter,
+	})
 	server := &http.Server{Addr: addr, Handler: router, ReadTimeout: 5 * time.Second, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	serverErr := make(chan error, 1)
 	go func() {
@@ -98,40 +101,42 @@ func main() {
 	case err := <-serverErr:
 		logger.Error("HTTP server failed", slog.String("error", err.Error()))
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if shutdownErr := server.Shutdown(shutdownCtx); shutdownErr != nil {
-			_ = server.Close()
-		}
-		stopScanner()
-		<-scannerDone
-		if stopErr := workPool.Stop(shutdownCtx); stopErr != nil {
-			logger.Error("position workers shutdown failed", slog.String("error", stopErr.Error()))
-		}
-		pushClient.CloseIdleConnections()
-		poolDB.Close()
-		if telemetryErr := cleanupTelemetry(shutdownCtx); telemetryErr != nil {
-			logger.Error("telemetry shutdown failed", slog.String("error", telemetryErr.Error()))
-		}
+		shutdownService(shutdownCtx, server, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
+		cancel()
 		os.Exit(1)
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	shutdownService(shutdownCtx, server, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
+	logger.Info("service stopped")
+}
+
+func shutdownService(
+	ctx context.Context,
+	server *http.Server,
+	stopScanner context.CancelFunc,
+	scannerDone <-chan struct{},
+	workers *positions.Pool,
+	pushClient *push.Client,
+	cleanupTelemetry func(context.Context) error,
+	poolDB interface{ Close() },
+	logger *slog.Logger,
+) {
+	if err := server.Shutdown(ctx); err != nil {
 		logger.Error("HTTP graceful shutdown timed out", slog.String("error", err.Error()))
 		_ = server.Close()
 	}
 	stopScanner()
 	<-scannerDone
-	if err := workPool.Stop(shutdownCtx); err != nil {
+	if err := workers.Stop(ctx); err != nil {
 		logger.Error("position workers shutdown failed", slog.String("error", err.Error()))
-		workPool.Close()
+		workers.Close()
 	}
 	pushClient.CloseIdleConnections()
-	poolDB.Close()
-	if err := cleanupTelemetry(shutdownCtx); err != nil {
+	if err := cleanupTelemetry(ctx); err != nil {
 		logger.Error("telemetry shutdown failed", slog.String("error", err.Error()))
 	}
-	logger.Info("service stopped")
+	poolDB.Close()
 }
 
 func required(key string) string {

@@ -57,7 +57,9 @@ type Pool struct {
 	queue                  chan Task
 	mu                     sync.Mutex
 	pending                map[uuid.UUID]struct{}
+	canceled               map[uuid.UUID]struct{}
 	inFlight               map[uuid.UUID]struct{}
+	sending                map[uuid.UUID]struct{}
 	lastSent               map[uuid.UUID]time.Time
 	push                   PushGateway
 	workers                int
@@ -89,7 +91,8 @@ func New(parent context.Context, workers, capacity int, timeout, checkInterval t
 	ctx, cancel := context.WithCancel(parent)
 	p := &Pool{
 		queue: make(chan Task, capacity), pending: make(map[uuid.UUID]struct{}),
-		lastSent: make(map[uuid.UUID]time.Time), inFlight: make(map[uuid.UUID]struct{}), push: push, workers: workers,
+		canceled: make(map[uuid.UUID]struct{}), inFlight: make(map[uuid.UUID]struct{}), sending: make(map[uuid.UUID]struct{}),
+		lastSent: make(map[uuid.UUID]time.Time), push: push, workers: workers,
 		timeout: timeout, checkInterval: checkInterval, logger: logger, metrics: metrics,
 		tracer: tracer, ctx: ctx, cancel: cancel, accepting: true,
 		stopped: make(chan struct{}), clock: clock,
@@ -129,6 +132,10 @@ func (p *Pool) EnqueueContext(ctx context.Context, t domain.StaleTrip) string {
 		p.recordCheck("duplicate")
 		return "duplicate"
 	}
+	if _, ok := p.canceled[t.ID]; ok {
+		p.recordCheck("duplicate")
+		return "duplicate"
+	}
 	if _, ok := p.inFlight[t.ID]; ok {
 		p.recordCheck("duplicate")
 		return "duplicate"
@@ -150,18 +157,18 @@ func (p *Pool) EnqueueContext(ctx context.Context, t domain.StaleTrip) string {
 
 func (p *Pool) Cancel(tripID uuid.UUID) {
 	p.mu.Lock()
-	delete(p.pending, tripID)
-	delete(p.lastSent, tripID)
-	if _, active := p.inFlight[tripID]; !active {
-		delete(p.inFlight, tripID)
-	}
-	queued := len(p.queue)
-	for i := 0; i < queued; i++ {
-		task := <-p.queue
-		if task.TripID != tripID {
-			p.queue <- task
+	_, waiting := p.pending[tripID]
+	_, sending := p.sending[tripID]
+	if waiting {
+		delete(p.pending, tripID)
+		if !sending {
+			p.canceled[tripID] = struct{}{}
+			if p.metrics.PositionRequests != nil {
+				p.metrics.PositionRequests.Add(p.ctx, 1, metric.WithAttributes(attribute.String("result", "cancelled")))
+			}
 		}
 	}
+	delete(p.lastSent, tripID)
 	p.mu.Unlock()
 }
 
@@ -175,6 +182,11 @@ func (p *Pool) worker() {
 	defer p.wg.Done()
 	for task := range p.queue {
 		p.mu.Lock()
+		if _, canceled := p.canceled[task.TripID]; canceled {
+			delete(p.canceled, task.TripID)
+			p.mu.Unlock()
+			continue
+		}
 		_, pending := p.pending[task.TripID]
 		lastSent := p.lastSent[task.TripID]
 		if pending {
@@ -184,55 +196,51 @@ func (p *Pool) worker() {
 		if !pending {
 			continue
 		}
-		p.mu.Lock()
-		_, pending = p.pending[task.TripID]
-		if pending {
-			p.inFlight[task.TripID] = struct{}{}
-		}
-		p.mu.Unlock()
-		if !pending {
-			continue
-		}
+		p.processTask(task, lastSent)
+	}
+}
 
-		if !lastSent.IsZero() {
-			wait := lastSent.Add(p.checkInterval).Sub(p.clock.Now())
-			if wait > 0 {
-				timer := p.clock.NewTimer(wait)
-				select {
-				case <-timer.C():
-				case <-p.ctx.Done():
-					timer.Stop()
-					continue
-				}
+func (p *Pool) processTask(task Task, lastSent time.Time) {
+	defer func() {
+		p.mu.Lock()
+		delete(p.inFlight, task.TripID)
+		delete(p.canceled, task.TripID)
+		p.mu.Unlock()
+	}()
+	if !lastSent.IsZero() {
+		wait := lastSent.Add(p.checkInterval).Sub(p.clock.Now())
+		if wait > 0 {
+			timer := p.clock.NewTimer(wait)
+			select {
+			case <-timer.C():
+			case <-p.ctx.Done():
+				timer.Stop()
+				return
 			}
 		}
+	}
 
-		// Recheck after the wait so a coordinate can cancel a delayed task.
-		p.mu.Lock()
-		_, pending = p.pending[task.TripID]
-		_, canceled := p.inFlight[task.TripID]
-		pending = pending && canceled
-		p.mu.Unlock()
-		if !pending {
-			continue
-		}
-
-		p.activeMu.Lock()
-		p.active++
-		p.activeMu.Unlock()
-		p.send(task)
+	p.activeMu.Lock()
+	p.active++
+	p.activeMu.Unlock()
+	defer func() {
 		p.activeMu.Lock()
 		p.active--
 		p.activeMu.Unlock()
-	}
+	}()
+	p.send(task)
 }
 
 func (p *Pool) send(task Task) {
 	p.mu.Lock()
 	_, stillPending := p.pending[task.TripID]
 	_, queued := p.inFlight[task.TripID]
+	_, canceled := p.canceled[task.TripID]
+	if stillPending && queued && !canceled {
+		p.sending[task.TripID] = struct{}{}
+	}
 	p.mu.Unlock()
-	if !stillPending || !queued {
+	if !stillPending || !queued || canceled {
 		return
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, p.timeout)
@@ -252,7 +260,7 @@ func (p *Pool) send(task Task) {
 		}
 		span.End()
 	}
-	result := "sent"
+	result := "success"
 	if err != nil {
 		result = "error"
 	}
@@ -267,7 +275,7 @@ func (p *Pool) send(task Task) {
 	}
 	p.mu.Lock()
 	delete(p.pending, task.TripID)
-	delete(p.inFlight, task.TripID)
+	delete(p.sending, task.TripID)
 	if err == nil && stillPending {
 		p.lastSent[task.TripID] = p.clock.Now()
 	}
