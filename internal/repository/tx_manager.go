@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/bezbayana777/trip_go/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bezbayana777/trip_go/internal/db"
+	"github.com/bezbayana777/trip_go/internal/infra/postgres"
 )
-
-type contextKey string
-
-const txKey contextKey = "tx_key"
 
 type TxManager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
@@ -26,7 +24,7 @@ func NewTxManager(pool *pgxpool.Pool) TxManager {
 }
 
 func (m *pgTxManager) Do(ctx context.Context, fn func(ctx context.Context) error) error {
-	if _, ok := ctx.Value(txKey).(pgx.Tx); ok {
+	if _, ok := postgres.TxFromContext(ctx); ok {
 		return fn(ctx)
 	}
 
@@ -43,7 +41,7 @@ func (m *pgTxManager) Do(ctx context.Context, fn func(ctx context.Context) error
 		return tx.Rollback(rbCtx)
 	}
 
-	ctxWithTx := context.WithValue(ctx, txKey, tx)
+	ctxWithTx := postgres.ContextWithTx(ctx, tx)
 
 	defer func() {
 		if p := recover(); p != nil {
@@ -69,7 +67,7 @@ func (m *pgTxManager) Do(ctx context.Context, fn func(ctx context.Context) error
 }
 
 func getDB(ctx context.Context, pool *pgxpool.Pool) DBops {
-	if tx, ok := ctx.Value(txKey).(pgx.Tx); ok {
+	if tx, ok := postgres.TxFromContext(ctx); ok {
 		return tx
 	}
 	return pool

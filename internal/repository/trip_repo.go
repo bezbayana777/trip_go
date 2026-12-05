@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/Masterminds/squirrel"
-	"github.com/bezbayana777/trip_go/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bezbayana777/trip_go/internal/db"
 )
 
 var (
@@ -28,6 +29,16 @@ type DBops interface {
 
 type TripRepository struct {
 	pool *pgxpool.Pool
+}
+
+func (r *TripRepository) CountActiveTrips(ctx context.Context) (int64, error) {
+	ctx, cancel := db.WithQueryTimeout(ctx)
+	defer cancel()
+	var count int64
+	if err := r.pool.QueryRow(ctx, "SELECT count(*) FROM trips WHERE status=$1", "active").Scan(&count); err != nil {
+		return 0, fmt.Errorf("count active trips: %w", err)
+	}
+	return count, nil
 }
 
 func NewTripRepository(pool *pgxpool.Pool) *TripRepository {
@@ -116,6 +127,7 @@ type Trip struct {
 	Status         string
 	StartedAt      time.Time
 	FinishedAt     *time.Time
+	LastPositionAt *time.Time
 }
 
 func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, error) {
@@ -130,7 +142,7 @@ func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, 
 			"id", "user_id", "driver_id",
 			"start_latitude", "start_longitude",
 			"end_latitude", "end_longitude",
-			"price", "status", "started_at", "finished_at",
+			"price", "status", "started_at", "finished_at", "last_position_at",
 		).
 		From("trips").
 		Where(squirrel.Eq{"id": tripID}).
@@ -144,7 +156,7 @@ func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, 
 		&t.ID, &t.UserID, &t.DriverID,
 		&t.StartLatitude, &t.StartLongitude,
 		&t.EndLatitude, &t.EndLongitude,
-		&t.Price, &t.Status, &t.StartedAt, &t.FinishedAt,
+		&t.Price, &t.Status, &t.StartedAt, &t.FinishedAt, &t.LastPositionAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

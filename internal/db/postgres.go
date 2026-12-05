@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bezbayana777/trip_go/internal/infra/telemetry"
 )
 
 var queryTimeout time.Duration
@@ -23,6 +25,14 @@ func NewPool(ctx context.Context) (*pgxpool.Pool, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+	connectTimeout, err := requiredDuration("DATABASE_CONNECT_TIMEOUT")
+	if err != nil {
+		return nil, err
+	}
+	queryTimeoutValue, err := requiredDuration("DATABASE_QUERY_TIMEOUT")
+	if err != nil {
+		return nil, err
 	}
 
 	config, err := pgxpool.ParseConfig(databaseURL)
@@ -58,28 +68,16 @@ func NewPool(ctx context.Context) (*pgxpool.Pool, error) {
 		config.MaxConnLifetime = d
 	}
 
-	if connectTimeout := os.Getenv("DATABASE_CONNECT_TIMEOUT"); connectTimeout != "" {
-		d, err := time.ParseDuration(connectTimeout)
-		if err != nil || d <= 0 {
-			return nil, fmt.Errorf("invalid DATABASE_CONNECT_TIMEOUT %q: must be a positive duration", connectTimeout)
-		}
-		config.ConnConfig.ConnectTimeout = d
-	}
-
-	if qTimeout := os.Getenv("DATABASE_QUERY_TIMEOUT"); qTimeout != "" {
-		d, err := time.ParseDuration(qTimeout)
-		if err != nil || d <= 0 {
-			return nil, fmt.Errorf("invalid DATABASE_QUERY_TIMEOUT %q: must be a positive duration", qTimeout)
-		}
-		queryTimeout = d
-	}
+	config.ConnConfig.ConnectTimeout = connectTimeout
+	config.ConnConfig.Tracer = telemetry.NewDBTracer()
+	queryTimeout = queryTimeoutValue
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create pgxpool: %w", err)
 	}
 
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
 	if err := pool.Ping(pingCtx); err != nil {
@@ -88,4 +86,16 @@ func NewPool(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 
 	return pool, nil
+}
+
+func requiredDuration(name string) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return 0, fmt.Errorf("%s is required", name)
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: must be a positive duration", name, value)
+	}
+	return duration, nil
 }
