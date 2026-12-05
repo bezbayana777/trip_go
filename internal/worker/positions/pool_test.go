@@ -140,8 +140,19 @@ func TestCancelDuringRateLimitWaitClearsInFlightAndDoesNotBlock(t *testing.T) {
 			runtime.Gosched()
 		}
 	}
+	// Keep the second task in the controlled rate wait so cancellation does not
+	// race with an immediate legitimate Push after Enqueue returns.
+	p.mu.Lock()
+	p.lastSent[trip.ID] = clock.now
+	p.mu.Unlock()
 	require.Equal(t, "queued", p.Enqueue(trip))
+	select {
+	case timer = <-clock.timers:
+	case <-time.After(time.Second):
+		t.Fatal("second worker wait did not start")
+	}
 	p.Cancel(trip.ID)
+	timer.fire(clock.now.Add(time.Minute))
 	cancel()
 	p.StopScanner()
 	stopCtx, stop := context.WithTimeout(context.Background(), time.Second)
