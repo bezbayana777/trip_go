@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
 	domain "github.com/bezbayana777/trip_go/internal/domain/position"
 )
@@ -16,13 +17,18 @@ type Usecase struct {
 	tx    TxManager
 	queue Queue
 	now   func() time.Time
+	saved metric.Int64Counter
 }
 
-func New(repo Repository, tx TxManager, queue Queue, now func() time.Time) *Usecase {
+func New(repo Repository, tx TxManager, queue Queue, now func() time.Time, saved ...metric.Int64Counter) *Usecase {
 	if now == nil {
 		now = time.Now
 	}
-	return &Usecase{repo: repo, tx: tx, queue: queue, now: now}
+	uc := &Usecase{repo: repo, tx: tx, queue: queue, now: now}
+	if len(saved) > 0 {
+		uc.saved = saved[0]
+	}
+	return uc
 }
 
 func (u *Usecase) Save(ctx context.Context, tripID uuid.UUID, p domain.Position) (domain.Position, error) {
@@ -41,6 +47,9 @@ func (u *Usecase) Save(ctx context.Context, tripID uuid.UUID, p domain.Position)
 		return domain.Position{}, fmt.Errorf("save position: %w", err)
 	}
 	u.queue.Cancel(tripID)
+	if u.saved != nil {
+		u.saved.Add(ctx, 1)
+	}
 	return saved, nil
 }
 

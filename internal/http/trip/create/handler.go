@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"math"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -77,32 +76,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := model.CreateTripDTO{UserID: uuid.UUID(contract.UserId), DriverID: uuid.UUID(contract.DriverId), Price: contract.Price, StartPoint: model.CoordinatesDTO{Latitude: contract.StartPoint.Latitude, Longitude: contract.StartPoint.Longitude}, EndPoint: model.CoordinatesDTO{Latitude: contract.EndPoint.Latitude, Longitude: contract.EndPoint.Longitude}}
-	if req.UserID == uuid.Nil {
-		writeProblem(w, r, &domainerror.ValidationError{Field: "user_id"})
+	if err := req.Validate(); err != nil {
+		writeProblem(w, r, err)
 		return
-	}
-	if req.DriverID == uuid.Nil {
-		writeProblem(w, r, &domainerror.ValidationError{Field: "driver_id"})
-		return
-	}
-	if req.Price < 0 {
-		writeProblem(w, r, &domainerror.ValidationError{Field: "price"})
-		return
-	}
-	for name, point := range map[string]model.CoordinatesDTO{"start_point": req.StartPoint, "end_point": req.EndPoint} {
-		if math.IsNaN(point.Latitude) || math.IsInf(point.Latitude, 0) || point.Latitude < -90 || point.Latitude > 90 {
-			writeProblem(w, r, &domainerror.ValidationError{Field: name + ".latitude"})
-			return
-		}
-		if math.IsNaN(point.Longitude) || math.IsInf(point.Longitude, 0) || point.Longitude < -180 || point.Longitude > 180 {
-			writeProblem(w, r, &domainerror.ValidationError{Field: name + ".longitude"})
-			return
-		}
 	}
 
 	tripRes, err := h.uc.Execute(ctx, req)
 	if err != nil {
-		status, problem := domainerror.Problem(err)
+		status, problem := domainerror.ProblemContext(r.Context(), err)
 		problem.Instance = stringPtr(r.URL.Path)
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(status)
@@ -117,7 +98,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, err error) {
-	status, problem := domainerror.Problem(err)
+	status, problem := domainerror.ProblemContext(r.Context(), err)
 	problem.Instance = stringPtr(r.URL.Path)
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
