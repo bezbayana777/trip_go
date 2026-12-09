@@ -21,6 +21,7 @@ import (
 	"github.com/bezbayana777/trip_go/internal/gateway/events"
 	"github.com/bezbayana777/trip_go/internal/gateway/push"
 	grpcDelivery "github.com/bezbayana777/trip_go/internal/grpc"
+	"github.com/bezbayana777/trip_go/internal/grpc/trip/watchpositions"
 	httpDelivery "github.com/bezbayana777/trip_go/internal/http"
 	createhttp "github.com/bezbayana777/trip_go/internal/http/trip/create"
 	finishhttp "github.com/bezbayana777/trip_go/internal/http/trip/finish"
@@ -32,6 +33,7 @@ import (
 	commandrepo "github.com/bezbayana777/trip_go/internal/repository/commands"
 	positionrepo "github.com/bezbayana777/trip_go/internal/repository/position"
 	triprepo "github.com/bezbayana777/trip_go/internal/repository/trip"
+	streampositions "github.com/bezbayana777/trip_go/internal/stream/positions"
 	positionuc "github.com/bezbayana777/trip_go/internal/usecase/position"
 	commanduc "github.com/bezbayana777/trip_go/internal/usecase/trip/command"
 	createuc "github.com/bezbayana777/trip_go/internal/usecase/trip/create"
@@ -131,7 +133,12 @@ func main() {
 		logger.Error("publisher initialization failed", "error", err)
 		os.Exit(1)
 	}
-	completion, err := events.New(finish, publisher, required("TRIP_EVENTS_TOPIC"), logger)
+	positionHub, err := streampositions.New(intEnv("WATCH_POSITION_BUFFER", 32))
+	if err != nil {
+		logger.Error("position streams initialization failed", "error", err)
+		os.Exit(1)
+	}
+	completion, err := events.New(&streampositions.FinishNotifier{Next: finish, Hub: positionHub}, publisher, required("TRIP_EVENTS_TOPIC"), logger)
 	if err != nil {
 		logger.Error("events initialization failed", "error", err)
 		os.Exit(1)
@@ -146,10 +153,10 @@ func main() {
 	consumerCtx, stopConsumer := context.WithCancel(ctx)
 	consumerDone := make(chan struct{})
 	go func() { defer close(consumerDone); consumer.Run(consumerCtx) }()
-	position := positionuc.New(posRepo, txManager, workPool, nil, m.PositionsSaved)
+	position := &streampositions.PositionNotifier{Next: positionuc.New(posRepo, txManager, workPool, nil, m.PositionsSaved), Hub: positionHub}
 	positionHandler := positionhttp.New(position)
 	router := httpDelivery.NewRouter(httpDelivery.RouterDeps{CreateHandler: createhttp.New(create), GetHandler: gethttp.New(get), FinishHandler: finishhttp.New(completion), DB: poolDB, Logger: logger, PositionSave: positionHandler.Save, PositionList: positionHandler.List, ReadinessTimeout: durationEnv("READINESS_TIMEOUT", 2*time.Second)})
-	grpcServer, err := grpcDelivery.New(logger, create, get, completion, position, position)
+	grpcServer, err := grpcDelivery.New(logger, create, get, completion, position, position, watchpositions.New(get, positionHub))
 	if err != nil {
 		logger.Error("gRPC initialization failed", "error", err)
 		os.Exit(1)
@@ -183,13 +190,13 @@ func main() {
 	case err := <-serverErr:
 		logger.Error("server failed", slog.String("error", err.Error()))
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		shutdownService(shutdownCtx, server, grpcServer, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
+		shutdownService(shutdownCtx, server, grpcServer, positionHub.Close, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
 		cancel()
 		os.Exit(1)
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	shutdownService(shutdownCtx, server, grpcServer, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
+	shutdownService(shutdownCtx, server, grpcServer, positionHub.Close, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
 	logger.Info("service stopped")
 }
 
@@ -197,6 +204,7 @@ func shutdownService(
 	ctx context.Context,
 	server *http.Server,
 	grpcServer *grpcgo.Server,
+	closeStreams func(),
 	stopConsumer context.CancelFunc,
 	consumerDone <-chan struct{},
 	producer *kgo.Client,
@@ -218,6 +226,7 @@ func shutdownService(
 			os.Exit(1)
 		}
 	}()
+	closeStreams()
 	done := make(chan struct{})
 	go func() { grpcServer.GracefulStop(); close(done) }()
 	if err := server.Shutdown(ctx); err != nil {

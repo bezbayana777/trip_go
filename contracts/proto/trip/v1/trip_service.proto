@@ -9,6 +9,7 @@ service TripService {
   rpc FinishTrip(FinishTripRequest) returns (Trip);
   rpc AddPosition(AddPositionRequest) returns (Position);
   rpc ListPositions(ListPositionsRequest) returns (ListPositionsResponse);
+  rpc WatchTripPositions(WatchTripPositionsRequest) returns (stream Position);
 }
 enum TripStatus {
   TRIP_STATUS_UNSPECIFIED = 0;
@@ -49,4 +50,5 @@ message Position {
   google.protobuf.Timestamp recorded_at = 4;
 }
 message ListPositionsRequest { string trip_id = 1; }
+message WatchTripPositionsRequest { string trip_id = 1; }
 message ListPositionsResponse { repeated Position positions = 1; }

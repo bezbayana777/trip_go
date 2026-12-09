@@ -119,3 +119,17 @@ func logLevel(code codes.Code) slog.Level {
 	}
 	return slog.LevelInfo
 }
+
+type contextStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *contextStream) Context() context.Context { return s.ctx }
+
+func (i *Instrumentation) StreamServer(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	_, err := i.UnaryServer(stream.Context(), nil, &grpc.UnaryServerInfo{FullMethod: info.FullMethod}, func(ctx context.Context, _ any) (any, error) {
+		return nil, handler(srv, &contextStream{ServerStream: stream, ctx: ctx})
+	})
+	return err
+}
