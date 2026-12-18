@@ -83,6 +83,26 @@ func TestMultipleSubscribersAndFinish(t *testing.T) {
 	}
 }
 
+func TestFinishDrainsBufferedPositions(t *testing.T) {
+	hub, client, getter, _ := setup(t)
+	id := uuid.New()
+	getter.EXPECT().Execute(gomock.Any(), id).Return(&trip.Trip{ID: id, Status: trip.StatusActive}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream := open(t, ctx, client, id)
+	for i := int64(1); i <= 3; i++ {
+		hub.Publish(domain.Position{ID: i, TripID: id})
+	}
+	hub.Complete(id)
+	for i := int64(1); i <= 3; i++ {
+		p, err := stream.Recv()
+		require.NoError(t, err)
+		require.Equal(t, i, p.Id)
+	}
+	_, err := stream.Recv()
+	require.ErrorIs(t, err, io.EOF)
+}
+
 func TestDisconnectAndShutdown(t *testing.T) {
 	hub, client, getter, graceful := setup(t)
 	id := uuid.New()

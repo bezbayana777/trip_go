@@ -66,7 +66,7 @@ func (c *Completion) Execute(ctx context.Context, id uuid.UUID) (*trip.Trip, err
 	}
 	record, err := Record(c.topic, completed, time.Now())
 	if err == nil {
-		err = c.publisher.Publish(ctx, record)
+		err = c.publisher.Publish(context.WithoutCancel(ctx), record)
 	}
 	result := "ok"
 	if err != nil {

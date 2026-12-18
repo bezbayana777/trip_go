@@ -14,7 +14,6 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
-	grpcgo "google.golang.org/grpc"
 
 	tripcommands "github.com/bezbayana777/trip_go/internal/consumer/tripcommands"
 	"github.com/bezbayana777/trip_go/internal/db"
@@ -150,6 +149,10 @@ func main() {
 		logger.Error("consumer initialization failed", "error", err)
 		os.Exit(1)
 	}
+	if err := consumer.SetRetryBackoff(durationEnv("CONSUMER_RETRY_BACKOFF", time.Second)); err != nil {
+		logger.Error("invalid consumer backoff", "error", err)
+		os.Exit(1)
+	}
 	consumerCtx, stopConsumer := context.WithCancel(ctx)
 	consumerDone := make(chan struct{})
 	go func() { defer close(consumerDone); consumer.Run(consumerCtx) }()
@@ -203,7 +206,7 @@ func main() {
 func shutdownService(
 	ctx context.Context,
 	server *http.Server,
-	grpcServer *grpcgo.Server,
+	grpcServer *grpcDelivery.ManagedServer,
 	closeStreams func(),
 	stopConsumer context.CancelFunc,
 	consumerDone <-chan struct{},
@@ -216,6 +219,7 @@ func shutdownService(
 	poolDB interface{ Close() },
 	logger *slog.Logger,
 ) {
+	grpcServer.ShutdownHealth()
 	shutdownFinished := make(chan struct{})
 	defer close(shutdownFinished)
 	go func() {

@@ -45,7 +45,7 @@ func (h *Handler) Handle(req *pb.WatchTripPositionsRequest, stream Sender) error
 		return domainerror.Error(err)
 	}
 	if t.Status == trip.StatusCompleted {
-		return nil
+		sub.Close()
 	}
 	if err := stream.SendHeader(metadata.Pairs("subscription-ready", "true")); err != nil {
 		return err
@@ -62,7 +62,12 @@ func (h *Handler) Handle(req *pb.WatchTripPositionsRequest, stream Sender) error
 		if sub.Err() != nil {
 			return status.Error(codes.ResourceExhausted, "position subscriber is too slow")
 		}
-		return nil
+		select {
+		case err := <-sent:
+			return err
+		case <-stream.Context().Done():
+			return status.FromContextError(stream.Context().Err()).Err()
+		}
 	case err := <-sent:
 		if sub.Err() != nil {
 			return status.Error(codes.ResourceExhausted, "position subscriber is too slow")
@@ -80,16 +85,12 @@ func sendPositions(stream Sender, sub *streams.Subscription) (err error) {
 	}()
 	for {
 		select {
-		case <-sub.Done():
-			return nil
-		default:
-		}
-		select {
 		case <-stream.Context().Done():
 			return status.FromContextError(stream.Context().Err()).Err()
-		case <-sub.Done():
-			return nil
-		case p := <-sub.Positions():
+		case p, ok := <-sub.Positions():
+			if !ok || sub.Err() != nil {
+				return nil
+			}
 			if err := stream.Send(convert.Position(p)); err != nil {
 				return err
 			}

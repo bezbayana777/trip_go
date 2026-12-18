@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -11,6 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.uber.org/mock/gomock"
+
+	"github.com/bezbayana777/trip_go/internal/consumer/tripcommands"
+	"github.com/bezbayana777/trip_go/internal/domain/trip"
 )
 
 func TestDLQThenNextMessage(t *testing.T) {
@@ -47,6 +51,42 @@ func TestDLQThenNextMessage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, p.Process(context.Background(), bad))
 	require.NoError(t, p.Process(context.Background(), good))
+}
+
+func TestDLQReasons(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{{tripcommands.ErrDecode, "decode_error"}, {trip.ErrInvalidRequest, "invalid_request"}, {trip.ErrDriverBusy, "driver_busy"}, {errors.New("database down"), "processing_failed"}} {
+		t.Run(tc.reason, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			handler := NewMockCommandHandler(ctrl)
+			publisher := NewMockRecordPublisher(ctrl)
+			committer := NewMockCommitter(ctrl)
+			handler.EXPECT().Handle(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, fmt.Errorf("process: %w", tc.err))
+			publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *kgo.Record) error {
+				for _, h := range r.Headers {
+					if h.Key == "dlq.reason" {
+						require.Equal(t, tc.reason, string(h.Value))
+						return nil
+					}
+				}
+				t.Fatal("missing reason")
+				return nil
+			})
+			committer.EXPECT().CommitRecords(gomock.Any(), gomock.Any()).Return(nil)
+			p, err := NewProcessor(handler, publisher, committer, "dlq", time.Second, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+			require.NoError(t, err)
+			require.NoError(t, p.Process(context.Background(), &kgo.Record{}))
+		})
+	}
+}
+
+func TestRetryBackoffHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.False(t, waitRetry(ctx, time.Hour))
+	require.True(t, waitRetry(context.Background(), 0))
 }
 
 func TestDLQFailureDoesNotCommit(t *testing.T) {

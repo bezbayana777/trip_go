@@ -31,7 +31,14 @@ type Server struct {
 	watch  *watchpositions.Handler
 }
 
-func New(logger *slog.Logger, c create.Usecase, g get.Usecase, f finish.Usecase, a addposition.Usecase, l listpositions.Usecase, watch ...*watchpositions.Handler) (*grpcgo.Server, error) {
+type ManagedServer struct {
+	*grpcgo.Server
+	health *health.Server
+}
+
+func (s *ManagedServer) ShutdownHealth() { s.health.Shutdown() }
+
+func New(logger *slog.Logger, c create.Usecase, g get.Usecase, f finish.Usecase, a addposition.Usecase, l listpositions.Usecase, watch ...*watchpositions.Handler) (*ManagedServer, error) {
 	instrumentation, err := middleware.New(logger)
 	if err != nil {
 		return nil, err
@@ -47,7 +54,7 @@ func New(logger *slog.Logger, c create.Usecase, g get.Usecase, f finish.Usecase,
 	healthServer.SetServingStatus("tripgo.trip.v1.TripService", healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(server, healthServer)
 	reflection.Register(server)
-	return server, nil
+	return &ManagedServer{Server: server, health: healthServer}, nil
 }
 
 func (s *Server) WatchTripPositions(req *pb.WatchTripPositionsRequest, stream grpcgo.ServerStreamingServer[pb.Position]) error {

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/bezbayana777/trip_go/internal/domain/trip"
 	"github.com/bezbayana777/trip_go/internal/model"
 )
 
@@ -36,4 +37,12 @@ func TestMalformedCommand(t *testing.T) {
 		_, err := New(uc).Handle(context.Background(), nil, []byte(body))
 		require.Error(t, err)
 	}
+}
+
+func TestCommandErrorKinds(t *testing.T) {
+	uc := NewMockUsecase(gomock.NewController(t))
+	_, err := New(uc).Handle(context.Background(), nil, []byte("not json"))
+	require.ErrorIs(t, err, ErrDecode)
+	_, err = New(uc).Handle(context.Background(), nil, []byte(`{}`))
+	require.ErrorIs(t, err, trip.ErrInvalidRequest)
 }

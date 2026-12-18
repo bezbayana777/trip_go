@@ -3,11 +3,13 @@ package tripcommands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/bezbayana777/trip_go/internal/domain/trip"
 	"github.com/bezbayana777/trip_go/internal/model"
 )
 
@@ -15,6 +17,9 @@ import (
 type Usecase interface {
 	Execute(context.Context, uuid.UUID, model.CreateTripDTO) (bool, error)
 }
+
+var ErrDecode = errors.New("command decoding failed")
+
 type Handler struct{ uc Usecase }
 
 func New(uc Usecase) *Handler { return &Handler{uc: uc} }
@@ -36,13 +41,13 @@ type Command struct {
 func (h *Handler) Handle(ctx context.Context, key, body []byte) (bool, error) {
 	var c Command
 	if err := json.Unmarshal(body, &c); err != nil {
-		return false, fmt.Errorf("decode command: %w", err)
+		return false, fmt.Errorf("decode command: %w: %w", ErrDecode, err)
 	}
 	if c.CommandID == uuid.Nil || c.IssuedAt.IsZero() || c.Price == nil || c.Start == nil || c.End == nil || c.Start.Latitude == nil || c.Start.Longitude == nil || c.End.Latitude == nil || c.End.Longitude == nil {
-		return false, fmt.Errorf("required command field missing")
+		return false, fmt.Errorf("required command field missing: %w", trip.ErrInvalidRequest)
 	}
 	if string(key) != c.DriverID.String() {
-		return false, fmt.Errorf("message key must be driver_id")
+		return false, fmt.Errorf("message key must be driver_id: %w", trip.ErrInvalidRequest)
 	}
 	dto := model.CreateTripDTO{UserID: c.UserID, DriverID: c.DriverID, Price: *c.Price, StartPoint: model.CoordinatesDTO{Latitude: *c.Start.Latitude, Longitude: *c.Start.Longitude}, EndPoint: model.CoordinatesDTO{Latitude: *c.End.Latitude, Longitude: *c.End.Longitude}}
 	if err := dto.Validate(); err != nil {

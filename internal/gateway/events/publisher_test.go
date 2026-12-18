@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/mock/gomock"
 
 	"github.com/bezbayana777/trip_go/internal/domain/trip"
@@ -53,4 +54,26 @@ func TestCompletion(t *testing.T) {
 			require.Same(t, value, got)
 		})
 	}
+}
+
+func TestPublishSurvivesRequestCancellation(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	next := NewMockFinisher(ctrl)
+	publisher := NewMockPublisher(ctrl)
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+	ctx, cancel := context.WithCancel(trace.ContextWithSpanContext(context.Background(), sc))
+	defer cancel()
+	now := time.Now()
+	value := &trip.Trip{ID: uuid.New(), FinishedAt: &now}
+	next.EXPECT().Execute(ctx, value.ID).DoAndReturn(func(context.Context, uuid.UUID) (*trip.Trip, error) { cancel(); return value, nil })
+	publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ *kgo.Record) error {
+		require.NoError(t, ctx.Err())
+		require.Nil(t, ctx.Done())
+		require.Equal(t, sc, trace.SpanContextFromContext(ctx))
+		return nil
+	})
+	uc, err := New(next, publisher, "events", slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	require.NoError(t, err)
+	_, err = uc.Execute(ctx, value.ID)
+	require.NoError(t, err)
 }

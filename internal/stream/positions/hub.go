@@ -41,6 +41,7 @@ func (h *Hub) Subscribe(id uuid.UUID) *Subscription {
 	s := &Subscription{hub: h, tripID: id, items: make(chan domain.Position, h.capacity), done: make(chan struct{})}
 	if h.closed {
 		s.closed = true
+		close(s.items)
 		close(s.done)
 		return s
 	}
@@ -56,8 +57,8 @@ func (s *Subscription) Err() error                        { s.hub.mu.Lock(); def
 
 func (s *Subscription) Close() { s.hub.mu.Lock(); defer s.hub.mu.Unlock(); s.hub.remove(s, nil) }
 
-// remove is called only with the hub mutex held. The data channel stays open:
-// consumers use Done, so publishing and cancellation cannot race on close/send.
+// remove closes channels under the same mutex used by Publish. Buffered positions
+// remain available for a normal finish; overflow is reported separately.
 func (h *Hub) remove(s *Subscription, err error) {
 	if s.closed {
 		return
@@ -68,6 +69,7 @@ func (h *Hub) remove(s *Subscription, err error) {
 	if len(h.subscribers[s.tripID]) == 0 {
 		delete(h.subscribers, s.tripID)
 	}
+	close(s.items)
 	close(s.done)
 }
 
