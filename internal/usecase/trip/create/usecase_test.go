@@ -61,7 +61,6 @@ func TestUsecase_Create_RepositoryError(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			repo := NewMocktripRepository(ctrl)
 			tx := NewMocktxManager(ctrl)
-			want := trip.ErrDriverBusy
 			repo.EXPECT().CreateTrip(gomock.Any(), gomock.Any()).Return(want)
 			tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 			uc := create.New(repo, tx, nil, nil)

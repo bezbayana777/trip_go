@@ -1,3 +1,4 @@
+// Package http implements the legacy generated HTTP adapter.
 package http
 
 import (
@@ -26,6 +27,7 @@ import (
 
 const maxBodyBytes = 1 << 20
 
+// Server implements the generated HTTP server contract.
 type Server struct {
 	repo      *repository.TripRepository
 	txManager repository.TxManager
@@ -33,10 +35,12 @@ type Server struct {
 	positions *positionUsecase.Usecase
 }
 
+// NewServer constructs the legacy HTTP adapter.
 func NewServer(repo *repository.TripRepository, txManager repository.TxManager, dbPool *pgxpool.Pool) *Server {
 	return &Server{repo: repo, txManager: txManager, dbPool: dbPool}
 }
 
+// SetPositionUsecase supplies position operations to the legacy adapter.
 func (s *Server) SetPositionUsecase(usecase *positionUsecase.Usecase) { s.positions = usecase }
 
 func toGeneratedTrip(t *repository.Trip) generated.Trip {
@@ -90,7 +94,7 @@ func writeProblem(w http.ResponseWriter, r *http.Request, status int, code, deta
 	_ = json.NewEncoder(w).Encode(generated.Problem{
 		Type:     problemType(code),
 		Title:    title,
-		Status:   int32(status),
+		Status:   int32(status), //nolint:gosec // HTTP status codes are bounded to 100..599.
 		Detail:   detailPtr,
 		Instance: &instance,
 		Code:     code,
@@ -143,7 +147,8 @@ func validateRequiredFields(body []byte) error {
 	return nil
 }
 
-func (s *Server) CreateTrip(w http.ResponseWriter, r *http.Request, params generated.CreateTripParams) {
+// CreateTrip implements the generated HTTP server contract.
+func (s *Server) CreateTrip(w http.ResponseWriter, r *http.Request, _ generated.CreateTripParams) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		writeProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
@@ -235,8 +240,9 @@ func (s *Server) CreateTrip(w http.ResponseWriter, r *http.Request, params gener
 	writeJSON(w, http.StatusCreated, toGeneratedTrip(created))
 }
 
-func (s *Server) GetTrip(w http.ResponseWriter, r *http.Request, tripId generated.TripId) {
-	trip, err := s.repo.GetTrip(r.Context(), tripId)
+// GetTrip implements the generated HTTP server contract.
+func (s *Server) GetTrip(w http.ResponseWriter, r *http.Request, tripID generated.TripId) {
+	trip, err := s.repo.GetTrip(r.Context(), tripID)
 	if err != nil {
 		if errors.Is(err, repository.ErrTripNotFound) {
 			writeProblem(w, r, http.StatusNotFound, "trip_not_found", "Trip not found")
@@ -249,12 +255,13 @@ func (s *Server) GetTrip(w http.ResponseWriter, r *http.Request, tripId generate
 	writeJSON(w, http.StatusOK, toGeneratedTrip(trip))
 }
 
-func (s *Server) FinishTrip(w http.ResponseWriter, r *http.Request, tripId generated.TripId) {
+// FinishTrip implements the generated HTTP server contract.
+func (s *Server) FinishTrip(w http.ResponseWriter, r *http.Request, tripID generated.TripId) {
 	var updated *repository.Trip
 
 	err := s.txManager.Do(r.Context(), func(ctx context.Context) error {
 		var repoErr error
-		updated, repoErr = s.repo.FinishTrip(ctx, tripId)
+		updated, repoErr = s.repo.FinishTrip(ctx, tripID)
 		return repoErr
 	})
 	if err != nil {
@@ -272,12 +279,13 @@ func (s *Server) FinishTrip(w http.ResponseWriter, r *http.Request, tripId gener
 	writeJSON(w, http.StatusOK, toGeneratedTrip(updated))
 }
 
-func (s *Server) ListTripPositions(w http.ResponseWriter, r *http.Request, tripId generated.TripId) {
+// ListTripPositions implements the generated HTTP server contract.
+func (s *Server) ListTripPositions(w http.ResponseWriter, r *http.Request, tripID generated.TripId) {
 	if s.positions == nil {
 		internalError(w, r, fmt.Errorf("position usecase is not configured"))
 		return
 	}
-	positions, err := s.positions.List(r.Context(), tripId)
+	positions, err := s.positions.List(r.Context(), tripID)
 	if err != nil {
 		s.positionError(w, r, err)
 		return
@@ -289,7 +297,8 @@ func (s *Server) ListTripPositions(w http.ResponseWriter, r *http.Request, tripI
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (s *Server) CreateTripPosition(w http.ResponseWriter, r *http.Request, tripId generated.TripId) {
+// CreateTripPosition implements the generated HTTP server contract.
+func (s *Server) CreateTripPosition(w http.ResponseWriter, r *http.Request, tripID generated.TripId) {
 	if s.positions == nil {
 		internalError(w, r, fmt.Errorf("position usecase is not configured"))
 		return
@@ -330,7 +339,7 @@ func (s *Server) CreateTripPosition(w http.ResponseWriter, r *http.Request, trip
 		return
 	}
 	p := domainposition.Position{Coordinates: domainposition.Coordinates{Latitude: req.Coordinates.Latitude, Longitude: req.Coordinates.Longitude}, RecordedAt: req.RecordedAt}
-	saved, err := s.positions.Save(r.Context(), tripId, p)
+	saved, err := s.positions.Save(r.Context(), tripID, p)
 	if err != nil {
 		s.positionError(w, r, err)
 		return
@@ -354,10 +363,12 @@ func (s *Server) positionError(w http.ResponseWriter, r *http.Request, err error
 	_ = json.NewEncoder(w).Encode(problem)
 }
 
-func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
+// Health implements the generated HTTP server contract.
+func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, generated.HealthResponse{Status: generated.Ok})
 }
 
+// Ready reports database readiness.
 func (s *Server) Ready(w http.ResponseWriter, r *http.Request) {
 	pingCtx, cancel := infraDB.WithQueryTimeout(r.Context())
 	defer cancel()

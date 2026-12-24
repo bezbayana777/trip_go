@@ -11,8 +11,10 @@ import (
 	"github.com/bezbayana777/trip_go/internal/infra/postgres"
 )
 
+// Repository stores processed command identifiers in the current transaction.
 type Repository struct{}
 
+// New constructs the transactional command inbox repository.
 func New() *Repository { return &Repository{} }
 
 // Exists serializes concurrent deliveries of the same command across processes.

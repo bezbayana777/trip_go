@@ -1,3 +1,4 @@
+// Package kafka provides instrumented producers and command consumers.
 package kafka
 
 import (
@@ -21,16 +22,24 @@ import (
 	"github.com/bezbayana777/trip_go/internal/domain/trip"
 )
 
+// CommandHandler validates and processes command records.
+//
 //go:generate go tool mockgen -source=consumer.go -destination=consumer_mocks_test.go -package=kafka
 type CommandHandler interface {
 	Handle(context.Context, []byte, []byte) (bool, error)
 }
+
+// RecordPublisher delivers records to Kafka, including the dead-letter topic.
 type RecordPublisher interface {
 	Publish(context.Context, *kgo.Record) error
 }
+
+// Committer commits the offsets of successfully handled records.
 type Committer interface {
 	CommitRecords(context.Context, ...*kgo.Record) error
 }
+
+// Processor handles one record, routes rejected input to the DLQ and commits its offset.
 type Processor struct {
 	handler   CommandHandler
 	publisher RecordPublisher
@@ -41,6 +50,7 @@ type Processor struct {
 	consumed  metric.Int64Counter
 }
 
+// NewProcessor creates a record processor with its dependencies and timeout.
 func NewProcessor(h CommandHandler, p RecordPublisher, c Committer, dlq string, timeout time.Duration, logger *slog.Logger) (*Processor, error) {
 	counter, err := otel.Meter("trip-service/kafka").Int64Counter("tripgo.commands.consumed", metric.WithUnit("{command}"))
 	if err != nil {
@@ -49,6 +59,7 @@ func NewProcessor(h CommandHandler, p RecordPublisher, c Committer, dlq string, 
 	return &Processor{handler: h, publisher: p, committer: c, dlq: dlq, timeout: timeout, logger: logger, consumed: counter}, nil
 }
 
+// Process processes a command or delivers it to the DLQ before committing.
 func (p *Processor) Process(ctx context.Context, r *kgo.Record) error {
 	carrier := propagation.MapCarrier{}
 	for _, h := range r.Headers {
@@ -87,6 +98,7 @@ func (p *Processor) Process(ctx context.Context, r *kgo.Record) error {
 	return nil
 }
 
+// Consumer polls Kafka and coordinates concurrent record processing.
 type Consumer struct {
 	client       *kgo.Client
 	processor    *Processor
@@ -96,11 +108,22 @@ type Consumer struct {
 	registration metric.Registration
 }
 
+// NewConsumer creates a consumer with explicit offset commits and bounded concurrency.
 func NewConsumer(brokers []string, topic, group, dlq string, parallel int, timeout time.Duration, h CommandHandler, p RecordPublisher, logger *slog.Logger, extra ...kgo.Opt) (*Consumer, error) {
 	if parallel < 1 || timeout <= 0 {
 		return nil, fmt.Errorf("positive consumer concurrency and timeout required")
 	}
-	options := []kgo.Opt{kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topic), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.RebalanceTimeout(10 * timeout), kgo.FetchMaxWait(timeout)}
+	options := make([]kgo.Opt, 0, 8+len(extra))
+	options = append(options,
+		kgo.SeedBrokers(brokers...),
+		kgo.ConsumerGroup(group),
+		kgo.ConsumeTopics(topic),
+		kgo.DisableAutoCommit(),
+		kgo.BlockRebalanceOnPoll(),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		kgo.RebalanceTimeout(10*timeout),
+		kgo.FetchMaxWait(timeout),
+	)
 	options = append(options, extra...)
 	client, err := kgo.NewClient(options...)
 	if err != nil {

@@ -1,3 +1,4 @@
+// Package container assembles the legacy service container.
 package container
 
 import (
@@ -13,6 +14,7 @@ import (
 	"github.com/bezbayana777/trip_go/internal/usecase/trip/get"
 )
 
+// Container holds dependencies for the legacy HTTP adapter.
 type Container struct {
 	DBPool        *pgxpool.Pool
 	CreateUsecase *create.Usecase
@@ -20,6 +22,7 @@ type Container struct {
 	FinishUsecase *finish.Usecase
 }
 
+// New constructs the component with injected dependencies.
 func New(ctx context.Context, databaseURL string) (*Container, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {

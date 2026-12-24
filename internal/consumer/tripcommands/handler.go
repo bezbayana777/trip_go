@@ -1,3 +1,4 @@
+// Package tripcommands decodes and validates Kafka trip commands.
 package tripcommands
 
 import (
@@ -13,21 +14,28 @@ import (
 	"github.com/bezbayana777/trip_go/internal/model"
 )
 
+// Usecase processes a command through the transactional inbox.
+//
 //go:generate go tool mockgen -source=handler.go -destination=mocks_test.go -package=tripcommands
 type Usecase interface {
 	Execute(context.Context, uuid.UUID, model.CreateTripDTO) (bool, error)
 }
 
+// ErrDecode identifies messages that cannot be decoded as commands.
 var ErrDecode = errors.New("command decoding failed")
 
+// Handler decodes Kafka commands and validates their required fields.
 type Handler struct{ uc Usecase }
 
+// New constructs a command handler with the application usecase.
 func New(uc Usecase) *Handler { return &Handler{uc: uc} }
 
 type coordinates struct {
 	Latitude  *float64 `json:"latitude"`
 	Longitude *float64 `json:"longitude"`
 }
+
+// Command represents the JSON payload of a create-trip command.
 type Command struct {
 	CommandID uuid.UUID    `json:"command_id"`
 	UserID    uuid.UUID    `json:"user_id"`
@@ -38,6 +46,7 @@ type Command struct {
 	IssuedAt  time.Time    `json:"issued_at"`
 }
 
+// Handle validates the key and payload before invoking the usecase.
 func (h *Handler) Handle(ctx context.Context, key, body []byte) (bool, error) {
 	var c Command
 	if err := json.Unmarshal(body, &c); err != nil {

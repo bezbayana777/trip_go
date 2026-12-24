@@ -13,6 +13,7 @@ import (
 )
 
 type (
+	// Usecase implements the application operation.
 	Usecase struct {
 		repo      tripRepository
 		txManager txManager
@@ -21,6 +22,7 @@ type (
 	}
 )
 
+// New constructs the component with injected dependencies.
 func New(repo tripRepository, txManager txManager, logger *slog.Logger, metrics metric.Int64Counter) *Usecase {
 	return &Usecase{
 		repo:      repo,
@@ -30,6 +32,7 @@ func New(repo tripRepository, txManager txManager, logger *slog.Logger, metrics 
 	}
 }
 
+// Execute runs the application operation.
 func (uc *Usecase) Execute(ctx context.Context, tripID uuid.UUID) (*trip.Trip, error) {
 	var completed *trip.Trip
 	err := uc.txManager.Do(ctx, func(ctx context.Context) error {

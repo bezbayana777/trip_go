@@ -1,3 +1,4 @@
+// Package events publishes trip completion events after commit.
 package events
 
 import (
@@ -15,13 +16,19 @@ import (
 	"github.com/bezbayana777/trip_go/internal/domain/trip"
 )
 
+// Publisher delivers an event record to Kafka.
+//
 //go:generate go tool mockgen -source=publisher.go -destination=mocks_test.go -package=events
 type Publisher interface {
 	Publish(context.Context, *kgo.Record) error
 }
+
+// Finisher completes a trip through the application usecase.
 type Finisher interface {
 	Execute(context.Context, uuid.UUID) (*trip.Trip, error)
 }
+
+// Completion publishes a completion event after the trip is committed.
 type Completion struct {
 	next      Finisher
 	publisher Publisher
@@ -29,6 +36,8 @@ type Completion struct {
 	logger    *slog.Logger
 	counter   metric.Int64Counter
 }
+
+// TripCompletedEvent represents the trip.completed JSON event contract.
 type TripCompletedEvent struct {
 	EventID    uuid.UUID `json:"event_id"`
 	EventType  string    `json:"event_type"`
@@ -41,6 +50,7 @@ type TripCompletedEvent struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// New constructs the completion decorator and validates its dependencies.
 func New(next Finisher, publisher Publisher, topic string, logger *slog.Logger) (*Completion, error) {
 	counter, err := otel.Meter("trip-service/events").Int64Counter("tripgo.events.published", metric.WithUnit("{event}"))
 	if err != nil {
@@ -49,6 +59,7 @@ func New(next Finisher, publisher Publisher, topic string, logger *slog.Logger) 
 	return &Completion{next: next, publisher: publisher, topic: topic, logger: logger, counter: counter}, nil
 }
 
+// Record encodes a completion event with its key and contract headers.
 func Record(topic string, t *trip.Trip, now time.Time) (*kgo.Record, error) {
 	event := TripCompletedEvent{EventID: uuid.New(), EventType: "trip.completed", TripID: t.ID, UserID: t.UserID, DriverID: t.DriverID, Price: t.Price, StartedAt: t.StartedAt.UTC(), FinishedAt: t.FinishedAt.UTC(), OccurredAt: now.UTC()}
 	body, err := json.Marshal(event)

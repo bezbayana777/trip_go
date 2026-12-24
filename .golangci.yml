@@ -4,9 +4,26 @@ run:
   timeout: 5m
 
 linters:
-  default: standard
+  default: none
   enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
     - depguard
+    - forbidigo
+    - gochecknoinits
+    - gocritic
+    - gocyclo
+    - goconst
+    - gosec
+    - makezero
+    - prealloc
+    - revive
+    - unconvert
+    - unparam
+    - whitespace
   settings:
     depguard:
       rules:
@@ -16,6 +33,31 @@ linters:
           deny:
             - pkg: "log$"
               desc: "Use structured slog logging instead"
+
+        domain:
+          files: ["**/internal/domain/**"]
+          deny:
+            - {pkg: "net/http", desc: "Domain must be transport independent"}
+            - {pkg: "github.com/go-chi/chi", desc: "Domain must be transport independent"}
+            - {pkg: "github.com/jackc/pgx", desc: "Domain must be persistence independent"}
+            - {pkg: "github.com/Masterminds/squirrel", desc: "SQL belongs in repositories"}
+            - {pkg: "go.opentelemetry.io/otel", desc: "Instrumentation belongs in outer layers"}
+            - {pkg: "github.com/bezbayana777/trip_go/internal/generated", desc: "API types belong in transport"}
+            - {pkg: "github.com/bezbayana777/trip_go/internal/infra", desc: "Dependencies point inward"}
+            - {pkg: "github.com/bezbayana777/trip_go/internal/repository", desc: "Dependencies point inward"}
+        usecase:
+          files: ["**/internal/usecase/**", "!$test"]
+          deny:
+            - {pkg: "net/http", desc: "Usecases are shared by transports"}
+            - {pkg: "github.com/go-chi/chi", desc: "Usecases are shared by transports"}
+            - {pkg: "github.com/jackc/pgx", desc: "Depend on consumer-side interfaces"}
+            - {pkg: "github.com/Masterminds/squirrel", desc: "SQL belongs in repositories"}
+            - {pkg: "github.com/bezbayana777/trip_go/internal/generated", desc: "API types belong in transport"}
+        http:
+          files: ["**/internal/http/**", "!$test"]
+          deny:
+            - {pkg: "github.com/bezbayana777/trip_go/internal/repository", desc: "HTTP calls usecase interfaces"}
+            - {pkg: "github.com/bezbayana777/trip_go/internal/infra", desc: "Inject instrumentation from main"}
 
 formatters:
   enable:

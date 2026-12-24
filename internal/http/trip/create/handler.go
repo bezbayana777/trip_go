@@ -6,18 +6,25 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	api "github.com/bezbayana777/trip_go/internal/generated"
 	"github.com/bezbayana777/trip_go/internal/http/domainerror"
 	"github.com/bezbayana777/trip_go/internal/http/transport"
 	"github.com/bezbayana777/trip_go/internal/model"
 )
 
+const startPointField = "start_point"
+
+const (
+	bodyField     = "body"
+	endPointField = "end_point"
+)
+
+// Handler adapts the application operation to HTTP.
 type Handler struct {
 	uc Usecase
 }
 
+// New constructs the component with injected dependencies.
 func New(uc Usecase) *Handler {
 	return &Handler{uc: uc}
 }
@@ -28,28 +35,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var raw map[string]json.RawMessage
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&raw); err != nil || raw == nil {
-		writeProblem(w, r, &domainerror.ValidationError{Field: "body"})
+		writeProblem(w, r, &domainerror.ValidationError{Field: bodyField})
 		return
 	}
 	for key := range raw {
 		switch key {
-		case "user_id", "driver_id", "start_point", "end_point", "price":
+		case "user_id", "driver_id", startPointField, endPointField, "price":
 		default:
 			writeProblem(w, r, &domainerror.ValidationError{Field: key})
 			return
 		}
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
-		writeProblem(w, r, &domainerror.ValidationError{Field: "body"})
+		writeProblem(w, r, &domainerror.ValidationError{Field: bodyField})
 		return
 	}
-	for _, key := range []string{"user_id", "driver_id", "start_point", "end_point", "price"} {
+	for _, key := range []string{"user_id", "driver_id", startPointField, endPointField, "price"} {
 		if value, ok := raw[key]; !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			writeProblem(w, r, &domainerror.ValidationError{Field: key})
 			return
 		}
 	}
-	for _, key := range []string{"start_point", "end_point"} {
+	for _, key := range []string{startPointField, endPointField} {
 		var point map[string]json.RawMessage
 		if json.Unmarshal(raw[key], &point) != nil {
 			writeProblem(w, r, &domainerror.ValidationError{Field: key})
@@ -72,10 +79,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(raw)
 	var contract api.TripData
 	if err := json.Unmarshal(body, &contract); err != nil {
-		writeProblem(w, r, &domainerror.ValidationError{Field: "body"})
+		writeProblem(w, r, &domainerror.ValidationError{Field: bodyField})
 		return
 	}
-	req := model.CreateTripDTO{UserID: uuid.UUID(contract.UserId), DriverID: uuid.UUID(contract.DriverId), Price: contract.Price, StartPoint: model.CoordinatesDTO{Latitude: contract.StartPoint.Latitude, Longitude: contract.StartPoint.Longitude}, EndPoint: model.CoordinatesDTO{Latitude: contract.EndPoint.Latitude, Longitude: contract.EndPoint.Longitude}}
+	req := model.CreateTripDTO{UserID: contract.UserId, DriverID: contract.DriverId, Price: contract.Price, StartPoint: model.CoordinatesDTO{Latitude: contract.StartPoint.Latitude, Longitude: contract.StartPoint.Longitude}, EndPoint: model.CoordinatesDTO{Latitude: contract.EndPoint.Latitude, Longitude: contract.EndPoint.Longitude}}
 	if err := req.Validate(); err != nil {
 		writeProblem(w, r, err)
 		return

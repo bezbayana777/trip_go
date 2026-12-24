@@ -53,7 +53,7 @@ func setup(t *testing.T) (*streams.Hub, pb.TripServiceClient, *MockGetter, func(
 	return hub, pb.NewTripServiceClient(conn), getter, server.GracefulStop
 }
 
-func open(t *testing.T, ctx context.Context, c pb.TripServiceClient, id uuid.UUID) grpc.ServerStreamingClient[pb.Position] {
+func open(ctx context.Context, t *testing.T, c pb.TripServiceClient, id uuid.UUID) grpc.ServerStreamingClient[pb.Position] {
 	t.Helper()
 	stream, err := c.WatchTripPositions(ctx, &pb.WatchTripPositionsRequest{TripId: id.String()})
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestMultipleSubscribersAndFinish(t *testing.T) {
 	getter.EXPECT().Execute(gomock.Any(), id).Return(&trip.Trip{ID: id, Status: trip.StatusActive}, nil).Times(2)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	first, second := open(t, ctx, client, id), open(t, ctx, client, id)
+	first, second := open(ctx, t, client, id), open(ctx, t, client, id)
 	hub.Publish(domain.Position{ID: 42, TripID: id})
 	for _, stream := range []grpc.ServerStreamingClient[pb.Position]{first, second} {
 		p, err := stream.Recv()
@@ -89,7 +89,7 @@ func TestFinishDrainsBufferedPositions(t *testing.T) {
 	getter.EXPECT().Execute(gomock.Any(), id).Return(&trip.Trip{ID: id, Status: trip.StatusActive}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream := open(t, ctx, client, id)
+	stream := open(ctx, t, client, id)
 	for i := int64(1); i <= 3; i++ {
 		hub.Publish(domain.Position{ID: i, TripID: id})
 	}
@@ -110,11 +110,11 @@ func TestDisconnectAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	disconnectedCtx, disconnect := context.WithCancel(ctx)
-	first := open(t, disconnectedCtx, client, id)
+	first := open(disconnectedCtx, t, client, id)
 	disconnect()
 	_, err := first.Recv()
 	require.Equal(t, codes.Canceled, status.Code(err))
-	second := open(t, ctx, client, id)
+	second := open(ctx, t, client, id)
 	hub.Close()
 	_, err = second.Recv()
 	require.ErrorIs(t, err, io.EOF)
@@ -154,7 +154,7 @@ func TestRealTransportSlowClient(t *testing.T) {
 	getter.EXPECT().Execute(gomock.Any(), id).Return(&trip.Trip{ID: id, Status: trip.StatusActive}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream := open(t, ctx, client, id)
+	stream := open(ctx, t, client, id)
 	// Do not receive until after publishing: either the bounded application queue
 	// or gRPC flow control holds the sender back and overflow closes the stream.
 	for i := range 100000 {

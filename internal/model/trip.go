@@ -1,7 +1,7 @@
+// Package model defines validated application input and persistence parameters.
 package model
 
 import (
-	"fmt"
 	"math"
 	"time"
 
@@ -10,11 +10,13 @@ import (
 	"github.com/bezbayana777/trip_go/internal/domain/trip"
 )
 
+// CoordinatesDTO contains coordinate input in degrees.
 type CoordinatesDTO struct {
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
 }
 
+// CreateTripDTO contains creation input shared by the transports.
 type CreateTripDTO struct {
 	UserID     uuid.UUID      `json:"user_id"`
 	DriverID   uuid.UUID      `json:"driver_id"`
@@ -23,18 +25,32 @@ type CreateTripDTO struct {
 	Price      int64          `json:"price"`
 }
 
+// Validate checks creation input and returns a field-specific error.
 func (d CreateTripDTO) Validate() error {
-	if d.UserID == uuid.Nil || d.DriverID == uuid.Nil || d.Price < 0 {
-		return trip.ErrInvalidRequest
+	if d.UserID == uuid.Nil {
+		return &trip.ValidationError{Field: "user_id", Reason: "must be a non-empty UUID"}
 	}
-	for _, p := range []CoordinatesDTO{d.StartPoint, d.EndPoint} {
-		if math.IsNaN(p.Latitude) || math.IsInf(p.Latitude, 0) || p.Latitude < -90 || p.Latitude > 90 || math.IsNaN(p.Longitude) || math.IsInf(p.Longitude, 0) || p.Longitude < -180 || p.Longitude > 180 {
-			return fmt.Errorf("coordinates: %w", trip.ErrInvalidRequest)
+	if d.DriverID == uuid.Nil {
+		return &trip.ValidationError{Field: "driver_id", Reason: "must be a non-empty UUID"}
+	}
+	if d.Price < 0 {
+		return &trip.ValidationError{Field: "price", Reason: "must be non-negative"}
+	}
+	for _, point := range []struct {
+		name string
+		p    CoordinatesDTO
+	}{{"start_point", d.StartPoint}, {"end_point", d.EndPoint}} {
+		if math.IsNaN(point.p.Latitude) || math.IsInf(point.p.Latitude, 0) || point.p.Latitude < -90 || point.p.Latitude > 90 {
+			return &trip.ValidationError{Field: point.name + ".latitude", Reason: "must be between -90 and 90"}
+		}
+		if math.IsNaN(point.p.Longitude) || math.IsInf(point.p.Longitude, 0) || point.p.Longitude < -180 || point.p.Longitude > 180 {
+			return &trip.ValidationError{Field: point.name + ".longitude", Reason: "must be between -180 and 180"}
 		}
 	}
 	return nil
 }
 
+// CreateTripParams contains validated input and service-generated trip fields.
 type CreateTripParams struct {
 	ID         uuid.UUID
 	UserID     uuid.UUID

@@ -11,10 +11,12 @@ import (
 	"github.com/bezbayana777/trip_go/internal/http/transport"
 )
 
+// Handler adapts the application operation to HTTP.
 type Handler struct {
 	uc Usecase
 }
 
+// New constructs the component with injected dependencies.
 func New(uc Usecase) *Handler {
 	return &Handler{uc: uc}
 }

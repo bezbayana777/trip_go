@@ -32,7 +32,7 @@ func (t *manualTicker) Stop()                  {}
 
 type manualClock struct{ ticker *manualTicker }
 
-func (c manualClock) NewTicker(d time.Duration) Ticker { return c.ticker }
+func (c manualClock) NewTicker(_ time.Duration) Ticker { return c.ticker }
 
 func TestScanOnceQueriesAndQueuesStaleTrips(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
