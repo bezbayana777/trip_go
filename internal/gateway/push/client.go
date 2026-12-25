@@ -54,3 +54,5 @@ func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID
 	}
 	return nil
 }
+
+func (c *Client) Close() error { c.CloseIdleConnections(); return nil }

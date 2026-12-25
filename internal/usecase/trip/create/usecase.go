@@ -25,6 +25,9 @@ func New(repo tripRepository, txManager txManager, logger *slog.Logger, metrics 
 }
 
 func (uc *Usecase) Execute(ctx context.Context, dto model.CreateTripDTO) (*trip.Trip, error) {
+	if err := dto.Validate(); err != nil {
+		return nil, err
+	}
 	tripID := uuid.New()
 	now := time.Now()
 	newTrip := trip.Trip{

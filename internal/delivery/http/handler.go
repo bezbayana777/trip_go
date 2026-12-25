@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	infraDB "github.com/bezbayana777/trip_go/internal/db"
 	domainposition "github.com/bezbayana777/trip_go/internal/domain/position"
 	generated "github.com/bezbayana777/trip_go/internal/generated"
 	"github.com/bezbayana777/trip_go/internal/http/domainerror"
@@ -358,7 +359,7 @@ func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Ready(w http.ResponseWriter, r *http.Request) {
-	pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	pingCtx, cancel := infraDB.WithQueryTimeout(r.Context())
 	defer cancel()
 
 	if err := s.dbPool.Ping(pingCtx); err != nil {

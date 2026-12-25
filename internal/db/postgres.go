@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bezbayana777/trip_go/internal/infra/telemetry"
 )
 
 var queryTimeout time.Duration
@@ -67,6 +69,7 @@ func NewPool(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 
 	config.ConnConfig.ConnectTimeout = connectTimeout
+	config.ConnConfig.Tracer = telemetry.NewDBTracer()
 	queryTimeout = queryTimeoutValue
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)

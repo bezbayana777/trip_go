@@ -291,7 +291,7 @@ func NewJSONLogger(level string) *slog.Logger {
 	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: logLevel,
 	})
-	return slog.New(handler)
+	return slog.New(contextHandler{Handler: handler.WithAttrs([]slog.Attr{slog.String("service", "trip-service")})})
 }
 
 func LogWithContext(ctx context.Context) []any {
@@ -303,4 +303,37 @@ func LogWithContext(ctx context.Context) []any {
 		slog.String("trace_id", spanCtx.TraceID().String()),
 		slog.String("span_id", spanCtx.SpanID().String()),
 	}
+}
+
+// contextHandler attaches trace correlation at emission time, including business logs.
+type contextHandler struct{ slog.Handler }
+
+func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
+	sc := traceapi.SpanContextFromContext(ctx)
+	traceID, spanID := "", ""
+	if sc.IsValid() {
+		traceID = sc.TraceID().String()
+		spanID = sc.SpanID().String()
+	}
+	hasTrace, hasSpan := false, false
+	r.Attrs(func(a slog.Attr) bool {
+		hasTrace = hasTrace || a.Key == "trace_id"
+		hasSpan = hasSpan || a.Key == "span_id"
+		return true
+	})
+	if !hasTrace {
+		r.AddAttrs(slog.String("trace_id", traceID))
+	}
+	if !hasSpan {
+		r.AddAttrs(slog.String("span_id", spanID))
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h contextHandler) WithAttrs(a []slog.Attr) slog.Handler {
+	return contextHandler{h.Handler.WithAttrs(a)}
+}
+
+func (h contextHandler) WithGroup(g string) slog.Handler {
+	return contextHandler{h.Handler.WithGroup(g)}
 }

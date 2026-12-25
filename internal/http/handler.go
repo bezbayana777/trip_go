@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/bezbayana777/trip_go/internal/http/domainerror"
@@ -26,11 +27,14 @@ import (
 type (
 	Pinger     interface{ Ping(context.Context) error }
 	RouterDeps struct {
-		CreateHandler *createHandler.Handler
-		GetHandler    *getHandler.Handler
-		FinishHandler *finishHandler.Handler
-		DB            Pinger
-		Logger        *slog.Logger
+		CreateHandler    *createHandler.Handler
+		GetHandler       *getHandler.Handler
+		FinishHandler    *finishHandler.Handler
+		DB               Pinger
+		Logger           *slog.Logger
+		PositionSave     http.HandlerFunc
+		PositionList     http.HandlerFunc
+		ReadinessTimeout time.Duration
 	}
 )
 
@@ -46,10 +50,16 @@ func NewRouter(deps RouterDeps) http.Handler {
 			r.Post("/", deps.CreateHandler.ServeHTTP)
 			r.Get("/{tripId}", deps.GetHandler.ServeHTTP)
 			r.Post("/{tripId}/finish", deps.FinishHandler.ServeHTTP)
+			if deps.PositionSave != nil {
+				r.Post("/{tripId}/positions", deps.PositionSave)
+			}
+			if deps.PositionList != nil {
+				r.Get("/{tripId}/positions", deps.PositionList)
+			}
 		})
 	})
 	r.Get("/health", healthHandler)
-	r.Get("/ready", readinessHandler(deps.DB))
+	r.Get("/ready", readinessHandler(deps.DB, deps.ReadinessTimeout))
 	return r
 }
 
@@ -57,14 +67,14 @@ func healthHandler(w http.ResponseWriter, _ *http.Request) {
 	writeHealthResponse(w, http.StatusOK, "ok")
 }
 
-func readinessHandler(db Pinger) http.HandlerFunc {
+func readinessHandler(db Pinger, timeout time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if db == nil {
 			writeHealthResponse(w, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(req.Context(), timeout)
 		defer cancel()
 		if db.Ping(ctx) != nil {
 			writeHealthResponse(w, http.StatusServiceUnavailable, "unavailable")
@@ -118,6 +128,9 @@ func routeFromPath(method, path string) string {
 			return "/api/v1/trips/{tripId}"
 		}
 	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "positions" && (method == http.MethodGet || method == http.MethodPost) {
+		return "/api/v1/trips/{tripId}/positions"
+	}
 	if len(parts) == 2 && parts[0] != "" && parts[1] == "finish" && method == http.MethodPost {
 		return "/api/v1/trips/{tripId}/finish"
 	}
@@ -126,7 +139,7 @@ func routeFromPath(method, path string) string {
 
 func tracing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, span := telemetry.Tracer().Start(r.Context(), r.Method+" "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
+		ctx, span := telemetry.Tracer().Start(propagation.TraceContext{}.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), r.Method+" "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
 		defer span.End()
 		rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		defer func() {

@@ -31,7 +31,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tripRes, err := h.uc.Execute(ctx, tripID)
 	if err != nil {
-		status, problem := domainerror.Problem(err)
+		status, problem := domainerror.ProblemContext(r.Context(), err)
 		problem.Instance = stringPtr(r.URL.Path)
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(status)
@@ -45,7 +45,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, err error) {
-	status, p := domainerror.Problem(err)
+	status, p := domainerror.ProblemContext(r.Context(), err)
 	p.Instance = stringPtr(r.URL.Path)
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)

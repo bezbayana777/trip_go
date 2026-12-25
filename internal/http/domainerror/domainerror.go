@@ -1,8 +1,10 @@
 package domainerror
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/bezbayana777/trip_go/internal/domain/trip"
@@ -11,9 +13,20 @@ import (
 
 type ValidationError struct{ Field string }
 
+func ProblemContext(ctx context.Context, err error) (int, generated.Problem) {
+	code, problem := Problem(err)
+	if code >= http.StatusInternalServerError {
+		slog.ErrorContext(ctx, "HTTP operation failed", "error", err)
+	}
+	return code, problem
+}
+
 func (e *ValidationError) Error() string { return fmt.Sprintf("invalid field: %s", e.Field) }
 
 func Problem(err error) (int, generated.Problem) {
+	if errors.Is(err, trip.ErrInvalidRequest) {
+		return http.StatusBadRequest, generated.Problem{Type: "https://tripgo.example/problems/invalid-request", Title: "Invalid request", Status: http.StatusBadRequest, Code: "invalid_request"}
+	}
 	var validation *ValidationError
 	if errors.As(err, &validation) {
 		return http.StatusBadRequest, generated.Problem{Type: "https://tripgo.example/problems/invalid-request", Title: "Invalid request", Status: http.StatusBadRequest, Code: "invalid_request", Detail: stringPointer("invalid field: " + validation.Field)}
