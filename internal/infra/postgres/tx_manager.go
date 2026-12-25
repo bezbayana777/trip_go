@@ -12,21 +12,24 @@ import (
 
 type txKey struct{}
 
+// TxManager runs repository operations in a shared transaction.
 type TxManager struct {
 	pool *pgxpool.Pool
 }
 
+// NewTxManager constructs the context-bound transaction manager.
 func NewTxManager(pool *pgxpool.Pool) *TxManager {
 	return &TxManager{pool: pool}
 }
 
+// Do commits successful work and rolls back errors or panics, reusing nested transactions.
 func (tm *TxManager) Do(ctx context.Context, fn func(ctx context.Context) error) error {
 	if _, ok := TxFromContext(ctx); ok {
 		return fn(ctx)
 	}
 
 	beginCtx, cancelBegin := db.WithQueryTimeout(ctx)
-	tx, err := tm.pool.Begin(beginCtx)
+	tx, err := tm.pool.BeginTx(beginCtx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	cancelBegin()
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
@@ -65,11 +68,13 @@ func (tm *TxManager) Do(ctx context.Context, fn func(ctx context.Context) error)
 	return nil
 }
 
+// TxFromContext retrieves the transaction associated with a request.
 func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	return tx, ok
 }
 
+// ContextWithTx attaches a transaction to the callback context.
 func ContextWithTx(ctx context.Context, tx pgx.Tx) context.Context {
 	return context.WithValue(ctx, txKey{}, tx)
 }

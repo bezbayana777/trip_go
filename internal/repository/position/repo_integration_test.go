@@ -31,7 +31,7 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-func insertTrip(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, driverID uuid.UUID, status string, startedAt time.Time, lastPositionAt *time.Time) {
+func insertTrip(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id, driverID uuid.UUID, status string, startedAt time.Time, lastPositionAt *time.Time) {
 	t.Helper()
 	var finishedAt *time.Time
 	if status == "completed" {
@@ -55,10 +55,10 @@ func TestFindStaleSelectsOnlyActiveTripsWithoutFreshPosition(t *testing.T) {
 	lastFresh := time.Now().UTC()
 	withoutPosition, withStalePosition := uuid.New(), uuid.New()
 	fresh, completed := uuid.New(), uuid.New()
-	insertTrip(t, ctx, pool, withoutPosition, uuid.New(), "active", startedOld, nil)
-	insertTrip(t, ctx, pool, withStalePosition, uuid.New(), "active", startedFresh, &lastOld)
-	insertTrip(t, ctx, pool, fresh, uuid.New(), "active", startedFresh, &lastFresh)
-	insertTrip(t, ctx, pool, completed, uuid.New(), "completed", startedOld, nil)
+	insertTrip(ctx, t, pool, withoutPosition, uuid.New(), "active", startedOld, nil)
+	insertTrip(ctx, t, pool, withStalePosition, uuid.New(), "active", startedFresh, &lastOld)
+	insertTrip(ctx, t, pool, fresh, uuid.New(), "active", startedFresh, &lastFresh)
+	insertTrip(ctx, t, pool, completed, uuid.New(), "completed", startedOld, nil)
 
 	trips, err := New(pool).FindStale(ctx, time.Hour)
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestSavePositionUpdatesLastPositionAtomically(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	tripID := uuid.New()
-	insertTrip(t, ctx, pool, tripID, uuid.New(), "active", time.Now().UTC(), nil)
+	insertTrip(ctx, t, pool, tripID, uuid.New(), "active", time.Now().UTC(), nil)
 	repo := New(pool)
 	txManager := postgres.NewTxManager(pool)
 	newer := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)

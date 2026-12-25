@@ -1,3 +1,4 @@
+// Package http routes HTTP requests and applies request instrumentation.
 package http
 
 import (
@@ -16,16 +17,18 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/bezbayana777/trip_go/internal/http/domainerror"
 	createHandler "github.com/bezbayana777/trip_go/internal/http/trip/create"
 	finishHandler "github.com/bezbayana777/trip_go/internal/http/trip/finish"
 	getHandler "github.com/bezbayana777/trip_go/internal/http/trip/get"
-	"github.com/bezbayana777/trip_go/internal/infra/telemetry"
 )
 
 type (
-	Pinger     interface{ Ping(context.Context) error }
+	// Pinger provides the database readiness check.
+	Pinger interface{ Ping(context.Context) error }
+	// RouterDeps contains dependencies supplied by the composition root.
 	RouterDeps struct {
 		CreateHandler    *createHandler.Handler
 		GetHandler       *getHandler.Handler
@@ -35,16 +38,23 @@ type (
 		PositionSave     http.HandlerFunc
 		PositionList     http.HandlerFunc
 		ReadinessTimeout time.Duration
+		Tracer           trace.Tracer
+		RequestDuration  metric.Float64Histogram
+		ActiveRequests   metric.Int64UpDownCounter
 	}
 )
 
+// NewRouter builds the HTTP router with tracing, logging and metrics.
 func NewRouter(deps RouterDeps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(tracing)
-	r.Use(requestLogging(deps.Logger))
-	r.Use(requestMetrics)
+	if deps.Tracer == nil {
+		deps.Tracer = noop.NewTracerProvider().Tracer("trip-service")
+	}
 	r.Use(recoverProblem(deps.Logger))
+	r.Use(deps.tracing)
+	r.Use(requestLogging(deps.Logger))
+	r.Use(deps.requestMetrics)
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/trips", func(r chi.Router) {
 			r.Post("/", deps.CreateHandler.ServeHTTP)
@@ -94,7 +104,7 @@ func writeHealthResponse(w http.ResponseWriter, status int, state string) {
 func routeName(r *http.Request) string {
 	if rc := chi.RouteContext(r.Context()); rc != nil {
 		if p := rc.RoutePattern(); p != "" {
-			return p
+			return strings.TrimSuffix(p, "/")
 		}
 	}
 	if route := routeFromPath(r.Method, r.URL.Path); route != "" {
@@ -113,9 +123,9 @@ func routeFromPath(method, path string) string {
 		if method == http.MethodGet {
 			return "/ready"
 		}
-	case "/api/v1/trips/":
+	case "/api/v1/trips", "/api/v1/trips/":
 		if method == http.MethodPost {
-			return "/api/v1/trips/"
+			return "/api/v1/trips"
 		}
 	}
 	const prefix = "/api/v1/trips/"
@@ -137,19 +147,24 @@ func routeFromPath(method, path string) string {
 	return ""
 }
 
-func tracing(next http.Handler) http.Handler {
+func (deps RouterDeps) tracing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, span := telemetry.Tracer().Start(propagation.TraceContext{}.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), r.Method+" "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
+		ctx, span := deps.Tracer.Start(propagation.TraceContext{}.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), r.Method+" "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
 		defer span.End()
+		if state, ok := r.Context().Value(requestStateKey{}).(*requestState); ok {
+			state.ctx = ctx
+		}
 		rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		completed := false
 		defer func() {
 			span.SetName(r.Method + " " + routeName(r))
-			span.SetAttributes(attribute.Int("http.response.status_code", rw.Status()), attribute.String("http.route", routeName(r)))
-			if rw.Status() >= 500 {
+			span.SetAttributes(attribute.String("http.request.method", r.Method), attribute.Int("http.response.status_code", responseStatus(rw, completed)), attribute.String("http.route", routeName(r)))
+			if responseStatus(rw, completed) >= 500 {
 				span.SetStatus(codes.Error, "HTTP server error")
 			}
 		}()
 		next.ServeHTTP(rw, r.WithContext(ctx))
+		completed = true
 	})
 }
 
@@ -158,8 +173,9 @@ func requestLogging(logger *slog.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			completed := false
 			defer func() {
-				code := rw.Status()
+				code := responseStatus(rw, completed)
 				attrs := []any{slog.String("method", r.Method), slog.String("route", routeName(r)), slog.Int("status", code), slog.Duration("duration", time.Since(start))}
 				sc := trace.SpanContextFromContext(r.Context())
 				if sc.IsValid() {
@@ -174,41 +190,62 @@ func requestLogging(logger *slog.Logger) func(http.Handler) http.Handler {
 				}
 			}()
 			next.ServeHTTP(rw, r)
+			completed = true
 		})
 	}
 }
 
-func requestMetrics(next http.Handler) http.Handler {
+func (deps RouterDeps) requestMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		completed := false
 		route := routeName(r)
 		attrs := metric.WithAttributes(attribute.String("http.request.method", r.Method), attribute.String("http.route", route))
-		if telemetry.GlobalMetrics.HttpActiveReq != nil {
-			telemetry.GlobalMetrics.HttpActiveReq.Add(r.Context(), 1, attrs)
+		if deps.ActiveRequests != nil {
+			deps.ActiveRequests.Add(r.Context(), 1, attrs)
 		}
 		defer func() {
-			if telemetry.GlobalMetrics.HttpActiveReq != nil {
-				telemetry.GlobalMetrics.HttpActiveReq.Add(r.Context(), -1, attrs)
+			if deps.ActiveRequests != nil {
+				deps.ActiveRequests.Add(r.Context(), -1, attrs)
 			}
-			if telemetry.GlobalMetrics.HttpDuration != nil {
-				telemetry.GlobalMetrics.HttpDuration.Record(r.Context(), time.Since(started).Seconds(), metric.WithAttributes(attribute.String("http.request.method", r.Method), attribute.String("http.route", route), attribute.Int("http.response.status_code", rw.Status())))
+			if deps.RequestDuration != nil {
+				deps.RequestDuration.Record(r.Context(), time.Since(started).Seconds(), metric.WithAttributes(attribute.String("http.request.method", r.Method), attribute.String("http.route", route), attribute.Int("http.response.status_code", responseStatus(rw, completed))))
 			}
-			if rw.Status() >= 500 {
+			if responseStatus(rw, completed) >= 500 {
 				trace.SpanFromContext(r.Context()).SetStatus(codes.Error, "HTTP server error")
 			}
 		}()
 		next.ServeHTTP(rw, r)
+		completed = true
 	})
+}
+
+type (
+	requestStateKey struct{}
+	requestState    struct{ ctx context.Context }
+)
+
+// responseStatus also reports panics to inner middleware before outer recovery writes 500.
+func responseStatus(w middleware.WrapResponseWriter, completed bool) int {
+	if !completed {
+		return http.StatusInternalServerError
+	}
+	if w.Status() == 0 {
+		return http.StatusOK
+	}
+	return w.Status()
 }
 
 func recoverProblem(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			state := &requestState{ctx: domainerror.WithLogger(r.Context(), logger)}
+			r = r.WithContext(context.WithValue(state.ctx, requestStateKey{}, state))
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					if logger != nil {
-						logger.ErrorContext(r.Context(), "panic recovered", slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
+						logger.ErrorContext(state.ctx, "panic recovered", slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
 					}
 					p := domainerror.ProblemForInternal()
 					p.Instance = stringPtr(r.URL.Path)

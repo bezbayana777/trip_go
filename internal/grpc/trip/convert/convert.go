@@ -1,3 +1,4 @@
+// Package convert translates between domain and protobuf representations.
 package convert
 
 import (
@@ -12,6 +13,7 @@ import (
 	"github.com/bezbayana777/trip_go/internal/model"
 )
 
+// Timestamp converts a nonzero Go time to a protobuf timestamp.
 func Timestamp(t time.Time) *timestamppb.Timestamp {
 	if t.IsZero() {
 		return nil
@@ -19,6 +21,7 @@ func Timestamp(t time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(t)
 }
 
+// Time converts a protobuf timestamp to UTC and returns the zero time for nil.
 func Time(t *timestamppb.Timestamp) time.Time {
 	if t == nil {
 		return time.Time{}
@@ -33,6 +36,7 @@ func pointerTime(t *time.Time) *timestamppb.Timestamp {
 	return Timestamp(*t)
 }
 
+// ID parses a nonempty UUID from transport input.
 func ID(value string) (uuid.UUID, error) {
 	id, err := uuid.Parse(value)
 	if err != nil || id == uuid.Nil {
@@ -41,6 +45,7 @@ func ID(value string) (uuid.UUID, error) {
 	return id, nil
 }
 
+// Create converts and validates protobuf input for trip creation.
 func Create(req *pb.CreateTripRequest) (model.CreateTripDTO, error) {
 	if req == nil || req.StartPoint == nil || req.EndPoint == nil {
 		return model.CreateTripDTO{}, trip.ErrInvalidRequest
@@ -57,6 +62,7 @@ func Create(req *pb.CreateTripRequest) (model.CreateTripDTO, error) {
 	return dto, dto.Validate()
 }
 
+// Trip converts a domain trip to its protobuf representation.
 func Trip(t *trip.Trip) *pb.Trip {
 	if t == nil {
 		return nil
@@ -71,10 +77,12 @@ func Trip(t *trip.Trip) *pb.Trip {
 	return &pb.Trip{Id: t.ID.String(), UserId: t.UserID.String(), DriverId: t.DriverID.String(), Price: t.Price, StartPoint: &pb.Coordinates{Latitude: t.StartPoint.Latitude, Longitude: t.StartPoint.Longitude}, EndPoint: &pb.Coordinates{Latitude: t.EndPoint.Latitude, Longitude: t.EndPoint.Longitude}, Status: status, StartedAt: Timestamp(t.StartedAt), FinishedAt: pointerTime(t.FinishedAt), LastPositionAt: pointerTime(t.LastPositionAt)}
 }
 
+// Position converts a domain position to its protobuf representation.
 func Position(p position.Position) *pb.Position {
 	return &pb.Position{Id: p.ID, TripId: p.TripID.String(), Coordinates: &pb.Coordinates{Latitude: p.Coordinates.Latitude, Longitude: p.Coordinates.Longitude}, RecordedAt: Timestamp(p.RecordedAt)}
 }
 
+// PositionInput converts protobuf input for saving a trip position.
 func PositionInput(req *pb.AddPositionRequest) (uuid.UUID, position.Position, error) {
 	if req == nil || req.Coordinates == nil || req.RecordedAt == nil || req.RecordedAt.CheckValid() != nil {
 		return uuid.Nil, position.Position{}, trip.ErrInvalidRequest

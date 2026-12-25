@@ -1,3 +1,4 @@
+// Package push implements HTTP and gRPC adapters for the Push Service.
 package push
 
 import (
@@ -13,17 +14,21 @@ import (
 	"github.com/google/uuid"
 )
 
+// Client requests driver positions through the Push HTTP API.
 type Client struct {
 	endpoint string
 	http     *http.Client
 }
 
+// New creates an HTTP Push client with a request timeout.
 func New(endpoint string, timeout time.Duration) *Client {
 	return &Client{endpoint: strings.TrimRight(endpoint, "/") + "/api/v1/push", http: &http.Client{Timeout: timeout}}
 }
 
+// CloseIdleConnections releases idle HTTP connections.
 func (c *Client) CloseIdleConnections() { c.http.CloseIdleConnections() }
 
+// RequestPosition asks the driver to report a position for the trip.
 func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
 	body, err := json.Marshal(map[string]any{
 		"request_id": uuid.NewString(), "kind": "REQUEST_POSITION", "recipient_id": driverID,
@@ -55,4 +60,5 @@ func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID
 	return nil
 }
 
+// Close releases idle connections owned by the HTTP client.
 func (c *Client) Close() error { c.CloseIdleConnections(); return nil }

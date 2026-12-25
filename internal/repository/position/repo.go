@@ -1,3 +1,4 @@
+// Package position stores route coordinates and selects stale trips.
 package position
 
 import (
@@ -18,15 +19,19 @@ import (
 	"github.com/bezbayana777/trip_go/internal/infra/postgres"
 )
 
+// DB provides query operations shared by a PostgreSQL pool and transaction.
 type DB interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// Repository stores route positions and selects trips with stale coordinates.
 type Repository struct{ pool *pgxpool.Pool }
 
+// New constructs a position repository using the supplied pool.
 func New(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
+
 func (r *Repository) db(ctx context.Context) DB {
 	if tx, ok := postgres.TxFromContext(ctx); ok {
 		return tx
@@ -34,6 +39,7 @@ func (r *Repository) db(ctx context.Context) DB {
 	return r.pool
 }
 
+// Save stores a position and updates the trip position timestamp.
 func (r *Repository) Save(ctx context.Context, tripID uuid.UUID, p domain.Position) (domain.Position, error) {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()
@@ -71,6 +77,7 @@ func (r *Repository) Save(ctx context.Context, tripID uuid.UUID, p domain.Positi
 	return p, nil
 }
 
+// List loads the route in recorded-time and identifier order.
 func (r *Repository) List(ctx context.Context, tripID uuid.UUID) ([]domain.Position, error) {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()
@@ -104,6 +111,7 @@ func (r *Repository) List(ctx context.Context, tripID uuid.UUID) ([]domain.Posit
 	return positions, nil
 }
 
+// FindStale selects active trips whose latest position is too old.
 func (r *Repository) FindStale(ctx context.Context, staleAfter time.Duration) ([]domain.StaleTrip, error) {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()

@@ -1,3 +1,4 @@
+// Package grpc exposes application operations through the generated trip API.
 package grpc
 
 import (
@@ -21,6 +22,7 @@ import (
 	"github.com/bezbayana777/trip_go/internal/grpc/trip/watchpositions"
 )
 
+// Server dispatches generated RPC methods to application handlers.
 type Server struct {
 	pb.UnimplementedTripServiceServer
 	create *create.Handler
@@ -31,13 +33,16 @@ type Server struct {
 	watch  *watchpositions.Handler
 }
 
+// ManagedServer owns the gRPC server and its health service.
 type ManagedServer struct {
 	*grpcgo.Server
 	health *health.Server
 }
 
+// ShutdownHealth marks the health service as not serving before shutdown.
 func (s *ManagedServer) ShutdownHealth() { s.health.Shutdown() }
 
+// New registers trip handlers, reflection, health checks and interceptors.
 func New(logger *slog.Logger, c create.Usecase, g get.Usecase, f finish.Usecase, a addposition.Usecase, l listpositions.Usecase, watch ...*watchpositions.Handler) (*ManagedServer, error) {
 	instrumentation, err := middleware.New(logger)
 	if err != nil {
@@ -57,6 +62,7 @@ func New(logger *slog.Logger, c create.Usecase, g get.Usecase, f finish.Usecase,
 	return &ManagedServer{Server: server, health: healthServer}, nil
 }
 
+// WatchTripPositions streams newly committed positions for a trip.
 func (s *Server) WatchTripPositions(req *pb.WatchTripPositionsRequest, stream grpcgo.ServerStreamingServer[pb.Position]) error {
 	if s.watch == nil {
 		return status.Error(codes.Unimplemented, "position streaming is not configured")
@@ -64,22 +70,27 @@ func (s *Server) WatchTripPositions(req *pb.WatchTripPositionsRequest, stream gr
 	return s.watch.Handle(req, stream)
 }
 
+// CreateTrip delegates trip creation to the shared application usecase.
 func (s *Server) CreateTrip(ctx context.Context, r *pb.CreateTripRequest) (*pb.Trip, error) {
 	return s.create.Handle(ctx, r)
 }
 
+// GetTrip delegates trip lookup to the shared application usecase.
 func (s *Server) GetTrip(ctx context.Context, r *pb.GetTripRequest) (*pb.Trip, error) {
 	return s.get.Handle(ctx, r)
 }
 
+// FinishTrip delegates trip completion to the shared application usecase.
 func (s *Server) FinishTrip(ctx context.Context, r *pb.FinishTripRequest) (*pb.Trip, error) {
 	return s.finish.Handle(ctx, r)
 }
 
+// AddPosition delegates position saving to the shared application usecase.
 func (s *Server) AddPosition(ctx context.Context, r *pb.AddPositionRequest) (*pb.Position, error) {
 	return s.add.Handle(ctx, r)
 }
 
+// ListPositions delegates route lookup to the shared application usecase.
 func (s *Server) ListPositions(ctx context.Context, r *pb.ListPositionsRequest) (*pb.ListPositionsResponse, error) {
 	return s.list.Handle(ctx, r)
 }

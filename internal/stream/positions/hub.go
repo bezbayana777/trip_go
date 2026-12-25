@@ -11,14 +11,18 @@ import (
 	domain "github.com/bezbayana777/trip_go/internal/domain/position"
 )
 
+// ErrSlowSubscriber indicates that a subscriber exhausted its position buffer.
 var ErrSlowSubscriber = errors.New("position subscriber buffer full")
 
+// Hub distributes positions to bounded subscriptions for each trip.
 type Hub struct {
 	mu          sync.Mutex
 	capacity    int
 	closed      bool
 	subscribers map[uuid.UUID]map[*Subscription]struct{}
 }
+
+// Subscription receives positions and the terminal state of one subscription.
 type Subscription struct {
 	hub    *Hub
 	tripID uuid.UUID
@@ -28,6 +32,7 @@ type Subscription struct {
 	closed bool
 }
 
+// New creates a hub with a positive per-subscriber buffer capacity.
 func New(capacity int) (*Hub, error) {
 	if capacity < 1 {
 		return nil, fmt.Errorf("position subscription buffer must be positive")
@@ -35,6 +40,7 @@ func New(capacity int) (*Hub, error) {
 	return &Hub{capacity: capacity, subscribers: make(map[uuid.UUID]map[*Subscription]struct{})}, nil
 }
 
+// Subscribe registers a subscription, or returns a closed one after shutdown.
 func (h *Hub) Subscribe(id uuid.UUID) *Subscription {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -51,10 +57,17 @@ func (h *Hub) Subscribe(id uuid.UUID) *Subscription {
 	h.subscribers[id][s] = struct{}{}
 	return s
 }
-func (s *Subscription) Positions() <-chan domain.Position { return s.items }
-func (s *Subscription) Done() <-chan struct{}             { return s.done }
-func (s *Subscription) Err() error                        { s.hub.mu.Lock(); defer s.hub.mu.Unlock(); return s.err }
 
+// Positions returns the channel of committed positions.
+func (s *Subscription) Positions() <-chan domain.Position { return s.items }
+
+// Done returns the channel closed when the subscription ends.
+func (s *Subscription) Done() <-chan struct{} { return s.done }
+
+// Err returns the terminal subscription error, if any.
+func (s *Subscription) Err() error { s.hub.mu.Lock(); defer s.hub.mu.Unlock(); return s.err }
+
+// Close unregisters the subscription and closes its channels.
 func (s *Subscription) Close() { s.hub.mu.Lock(); defer s.hub.mu.Unlock(); s.hub.remove(s, nil) }
 
 // remove closes channels under the same mutex used by Publish. Buffered positions
@@ -73,6 +86,7 @@ func (h *Hub) remove(s *Subscription, err error) {
 	close(s.done)
 }
 
+// Publish delivers a position without blocking on slow subscribers.
 func (h *Hub) Publish(p domain.Position) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -85,6 +99,7 @@ func (h *Hub) Publish(p domain.Position) {
 	}
 }
 
+// Complete closes subscriptions for a completed trip.
 func (h *Hub) Complete(id uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -93,6 +108,7 @@ func (h *Hub) Complete(id uuid.UUID) {
 	}
 }
 
+// Close closes all subscriptions and stops accepting new ones.
 func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -11,6 +11,7 @@ import (
 	"github.com/bezbayana777/trip_go/internal/infra/postgres"
 )
 
+// TxManager runs repository operations in a shared transaction.
 type TxManager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
 }
@@ -19,6 +20,7 @@ type pgTxManager struct {
 	pool *pgxpool.Pool
 }
 
+// NewTxManager constructs the context-bound transaction manager.
 func NewTxManager(pool *pgxpool.Pool) TxManager {
 	return &pgTxManager{pool: pool}
 }

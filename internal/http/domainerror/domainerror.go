@@ -1,3 +1,4 @@
+// Package domainerror maps application errors to safe HTTP problem responses.
 package domainerror
 
 import (
@@ -11,28 +12,51 @@ import (
 	generated "github.com/bezbayana777/trip_go/internal/generated"
 )
 
-type ValidationError struct{ Field string }
+const invalidRequestCode = "invalid_request"
 
+const invalidRequestType = "https://tripgo.example/problems/invalid-request"
+
+type (
+	// ValidationError identifies malformed transport input.
+	ValidationError struct{ Field string }
+	loggerKey       struct{}
+)
+
+// WithLogger supplies the request logger to error mapping without a global logger.
+func WithLogger(ctx context.Context, logger *slog.Logger) context.Context {
+	return context.WithValue(ctx, loggerKey{}, logger)
+}
+
+// ProblemContext logs internal errors using the request logger and maps them to HTTP.
 func ProblemContext(ctx context.Context, err error) (int, generated.Problem) {
 	code, problem := Problem(err)
 	if code >= http.StatusInternalServerError {
-		slog.ErrorContext(ctx, "HTTP operation failed", "error", err)
+		if logger, ok := ctx.Value(loggerKey{}).(*slog.Logger); ok && logger != nil {
+			logger.ErrorContext(ctx, "HTTP operation failed", "error", err)
+		}
 	}
 	return code, problem
 }
 
 func (e *ValidationError) Error() string { return fmt.Sprintf("invalid field: %s", e.Field) }
 
+const invalidRequestTitle = "Invalid request"
+
+// Problem maps application errors to safe HTTP responses.
 func Problem(err error) (int, generated.Problem) {
+	var fieldError *trip.ValidationError
+	if errors.As(err, &fieldError) {
+		return http.StatusBadRequest, generated.Problem{Type: invalidRequestType, Title: invalidRequestTitle, Status: http.StatusBadRequest, Code: invalidRequestCode, Detail: stringPointer(fieldError.Error())}
+	}
 	if errors.Is(err, trip.ErrInvalidRequest) {
-		return http.StatusBadRequest, generated.Problem{Type: "https://tripgo.example/problems/invalid-request", Title: "Invalid request", Status: http.StatusBadRequest, Code: "invalid_request"}
+		return http.StatusBadRequest, generated.Problem{Type: invalidRequestType, Title: invalidRequestTitle, Status: http.StatusBadRequest, Code: invalidRequestCode}
 	}
 	var validation *ValidationError
 	if errors.As(err, &validation) {
-		return http.StatusBadRequest, generated.Problem{Type: "https://tripgo.example/problems/invalid-request", Title: "Invalid request", Status: http.StatusBadRequest, Code: "invalid_request", Detail: stringPointer("invalid field: " + validation.Field)}
+		return http.StatusBadRequest, generated.Problem{Type: invalidRequestType, Title: invalidRequestTitle, Status: http.StatusBadRequest, Code: invalidRequestCode, Detail: stringPointer("invalid field: " + validation.Field)}
 	}
 	if errors.Is(err, trip.ErrInvalidPosition) {
-		return http.StatusBadRequest, generated.Problem{Type: "https://tripgo.example/problems/invalid-position", Title: "Invalid position", Status: http.StatusBadRequest, Code: "invalid_request", Detail: stringPointer("position is invalid")}
+		return http.StatusBadRequest, generated.Problem{Type: "https://tripgo.example/problems/invalid-position", Title: "Invalid position", Status: http.StatusBadRequest, Code: invalidRequestCode, Detail: stringPointer("position is invalid")}
 	}
 	// 1. Ошибки водителя / конфликты (409)
 	if errors.Is(err, trip.ErrDriverBusy) {
@@ -78,6 +102,7 @@ func Problem(err error) (int, generated.Problem) {
 
 func stringPointer(s string) *string { return &s }
 
+// ProblemForInternal returns a safe internal-error response.
 func ProblemForInternal() generated.Problem {
 	_, problem := Problem(errors.New("internal"))
 	return problem

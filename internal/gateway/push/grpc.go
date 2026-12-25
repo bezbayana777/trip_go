@@ -23,6 +23,7 @@ type GRPCClient struct {
 	timeout time.Duration
 }
 
+// NewGRPC creates a reusable gRPC Push connection with instrumentation.
 func NewGRPC(addr string, timeout time.Duration, logger *slog.Logger) (*GRPCClient, error) {
 	if addr == "" || timeout <= 0 {
 		return nil, fmt.Errorf("push address and positive timeout required")
@@ -37,7 +38,11 @@ func NewGRPC(addr string, timeout time.Duration, logger *slog.Logger) (*GRPCClie
 	}
 	return &GRPCClient{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout}, nil
 }
+
+// Close closes the reusable Push connection.
 func (c *GRPCClient) Close() error { return c.conn.Close() }
+
+// RequestPosition sends a bounded request for the driver position.
 func (c *GRPCClient) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()

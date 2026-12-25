@@ -40,12 +40,14 @@ func (c carrier) Keys() []string {
 // TraceContext is explicit so propagation does not depend on global SDK defaults.
 var TraceContext = propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
 
+// Instrumentation holds gRPC metrics and the injected request logger.
 type Instrumentation struct {
 	server metric.Float64Histogram
 	client metric.Float64Histogram
 	logger *slog.Logger
 }
 
+// New creates gRPC instrumentation using the configured telemetry SDK.
 func New(logger *slog.Logger) (*Instrumentation, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -93,6 +95,7 @@ func (i *Instrumentation) UnaryServer(ctx context.Context, req any, info *grpc.U
 	return handler(ctx, req)
 }
 
+// UnaryClient instruments outgoing unary RPCs and propagates trace context.
 func (i *Instrumentation) UnaryClient(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 	ctx, span := otel.Tracer("trip-service/grpc").Start(ctx, method, trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
@@ -127,6 +130,7 @@ type contextStream struct {
 
 func (s *contextStream) Context() context.Context { return s.ctx }
 
+// StreamServer instruments server streams and recovers handler panics.
 func (i *Instrumentation) StreamServer(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	_, err := i.UnaryServer(stream.Context(), nil, &grpc.UnaryServerInfo{FullMethod: info.FullMethod}, func(ctx context.Context, _ any) (any, error) {
 		return nil, handler(srv, &contextStream{ServerStream: stream, ctx: ctx})

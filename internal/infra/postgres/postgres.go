@@ -1,3 +1,4 @@
+// Package postgres provides context-bound PostgreSQL transactions and pools.
 package postgres
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// NewPool creates a PostgreSQL pool with configured connection timeouts.
 func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	connectTimeout, err := time.ParseDuration(os.Getenv("DATABASE_CONNECT_TIMEOUT"))
 	if err != nil || connectTimeout <= 0 {

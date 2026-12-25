@@ -1,3 +1,4 @@
+// Package positions adapts position saving and route lookup to HTTP.
 package positions
 
 import (
@@ -15,13 +16,18 @@ import (
 	"github.com/bezbayana777/trip_go/internal/http/domainerror"
 )
 
+// Usecase provides position saving and route lookup for HTTP.
 type Usecase interface {
 	Save(context.Context, uuid.UUID, domain.Position) (domain.Position, error)
 	List(context.Context, uuid.UUID) ([]domain.Position, error)
 }
+
+// Handler adapts position operations to the HTTP contract.
 type Handler struct{ uc Usecase }
 
+// New constructs the position handler with its application usecase.
 func New(uc Usecase) *Handler { return &Handler{uc: uc} }
+
 func problem(w http.ResponseWriter, r *http.Request, err error) {
 	code, p := domainerror.ProblemContext(r.Context(), err)
 	p.Instance = &r.URL.Path
@@ -40,6 +46,7 @@ func output(p domain.Position) api.TripPosition {
 	return api.TripPosition{Id: p.ID, TripId: p.TripID, Coordinates: api.Coordinates{Latitude: p.Coordinates.Latitude, Longitude: p.Coordinates.Longitude}, RecordedAt: p.RecordedAt}
 }
 
+// Save validates and saves a position received as JSON.
 func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "tripId"))
 	if err != nil {
@@ -67,6 +74,7 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 	response(w, http.StatusCreated, output(p))
 }
 
+// List returns the trip route as JSON.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "tripId"))
 	if err != nil {

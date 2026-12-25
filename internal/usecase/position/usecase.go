@@ -12,6 +12,7 @@ import (
 	domain "github.com/bezbayana777/trip_go/internal/domain/position"
 )
 
+// Usecase validates positions and coordinates their transactional persistence.
 type Usecase struct {
 	repo  Repository
 	tx    TxManager
@@ -20,6 +21,7 @@ type Usecase struct {
 	saved metric.Int64Counter
 }
 
+// New constructs position operations with persistence, a clock and the request queue.
 func New(repo Repository, tx TxManager, queue Queue, now func() time.Time, saved ...metric.Int64Counter) *Usecase {
 	if now == nil {
 		now = time.Now
@@ -31,6 +33,7 @@ func New(repo Repository, tx TxManager, queue Queue, now func() time.Time, saved
 	return uc
 }
 
+// Save validates and saves a position before invalidating pending requests.
 func (u *Usecase) Save(ctx context.Context, tripID uuid.UUID, p domain.Position) (domain.Position, error) {
 	if math.IsNaN(p.Coordinates.Latitude) || math.IsInf(p.Coordinates.Latitude, 0) || p.Coordinates.Latitude < -90 || p.Coordinates.Latitude > 90 {
 		return domain.Position{}, fmt.Errorf("latitude: %w", domain.ErrInvalid)
@@ -53,6 +56,7 @@ func (u *Usecase) Save(ctx context.Context, tripID uuid.UUID, p domain.Position)
 	return saved, nil
 }
 
+// List loads the recorded route for a trip.
 func (u *Usecase) List(ctx context.Context, tripID uuid.UUID) ([]domain.Position, error) {
 	positions, err := u.repo.List(ctx, tripID)
 	if err != nil {

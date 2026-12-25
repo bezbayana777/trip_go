@@ -1,3 +1,4 @@
+// Package watchpositions streams committed trip positions over gRPC.
 package watchpositions
 
 import (
@@ -17,20 +18,29 @@ import (
 	streams "github.com/bezbayana777/trip_go/internal/stream/positions"
 )
 
+// Getter loads a trip to validate a subscription.
+//
 //go:generate go tool mockgen -source=handler.go -destination=mocks_test.go -package=watchpositions
 type Getter interface {
 	Execute(context.Context, uuid.UUID) (*trip.Trip, error)
 }
+
+// Sender provides the stream operations required by a position subscription.
 type Sender interface {
 	grpc.ServerStream
 	Send(*pb.Position) error
 }
+
+// Handler streams positions from a bounded local subscription.
 type Handler struct {
 	get Getter
 	hub *streams.Hub
 }
 
+// New constructs the stream handler with trip lookup and the subscription hub.
 func New(get Getter, hub *streams.Hub) *Handler { return &Handler{get: get, hub: hub} }
+
+// Handle subscribes to a trip until completion, cancellation or overflow.
 func (h *Handler) Handle(req *pb.WatchTripPositionsRequest, stream Sender) error {
 	id, err := convert.ID(req.GetTripId())
 	if err != nil {

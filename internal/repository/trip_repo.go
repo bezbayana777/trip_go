@@ -1,3 +1,4 @@
+// Package repository implements the legacy PostgreSQL trip repository.
 package repository
 
 import (
@@ -16,21 +17,27 @@ import (
 )
 
 var (
-	ErrTripNotFound  = errors.New("trip not found")
+	// ErrTripNotFound indicates a missing trip.
+	ErrTripNotFound = errors.New("trip not found")
+	// ErrTripCompleted indicates an already completed trip.
 	ErrTripCompleted = errors.New("trip already completed")
-	ErrDriverBusy    = errors.New("driver already has an active trip")
+	// ErrDriverBusy indicates that the driver already has an active trip.
+	ErrDriverBusy = errors.New("driver already has an active trip")
 )
 
+// DBops provides PostgreSQL query and execution operations.
 type DBops interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// TripRepository stores trips using the legacy model.
 type TripRepository struct {
 	pool *pgxpool.Pool
 }
 
+// CountActiveTrips counts trips whose current status is active.
 func (r *TripRepository) CountActiveTrips(ctx context.Context) (int64, error) {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()
@@ -41,10 +48,12 @@ func (r *TripRepository) CountActiveTrips(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+// NewTripRepository constructs the legacy repository.
 func NewTripRepository(pool *pgxpool.Pool) *TripRepository {
 	return &TripRepository{pool: pool}
 }
 
+// CreateTripParams contains validated input and service-generated trip fields.
 type CreateTripParams struct {
 	ID             uuid.UUID
 	UserID         uuid.UUID
@@ -63,6 +72,7 @@ func isDriverBusy(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "trips_driver_active_idx"
 }
 
+// CreateTrip persists a trip and its initial status history.
 func (r *TripRepository) CreateTrip(ctx context.Context, arg CreateTripParams) error {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()
@@ -115,6 +125,7 @@ func (r *TripRepository) CreateTrip(ctx context.Context, arg CreateTripParams) e
 	return nil
 }
 
+// Trip contains the legacy persisted trip state.
 type Trip struct {
 	ID             uuid.UUID
 	UserID         uuid.UUID
@@ -130,6 +141,7 @@ type Trip struct {
 	LastPositionAt *time.Time
 }
 
+// GetTrip loads a trip by its identifier.
 func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, error) {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()
@@ -168,6 +180,7 @@ func (r *TripRepository) GetTrip(ctx context.Context, tripID uuid.UUID) (*Trip, 
 	return &t, nil
 }
 
+// FinishTrip atomically completes a trip and records its status history.
 func (r *TripRepository) FinishTrip(ctx context.Context, tripID uuid.UUID) (*Trip, error) {
 	ctx, cancel := db.WithQueryTimeout(ctx)
 	defer cancel()

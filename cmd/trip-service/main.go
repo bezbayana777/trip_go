@@ -1,3 +1,4 @@
+// Package main wires and runs the trip service.
 package main
 
 import (
@@ -45,7 +46,7 @@ func main() {
 	ctx := context.Background()
 	logger := telemetry.NewJSONLogger(required("LOG_LEVEL"))
 	slog.SetDefault(logger)
-	cleanupTelemetry, err := telemetry.Init(ctx, required("OTEL_EXPORTER_OTLP_ENDPOINT"))
+	instrumentation, err := telemetry.New(ctx, required("OTEL_EXPORTER_OTLP_ENDPOINT"))
 	if err != nil {
 		logger.Error("telemetry initialization failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -70,13 +71,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	poolDB, err := db.NewPool(ctx)
+	poolDB, err := db.NewPool(ctx, telemetry.NewDBTracer(instrumentation.Metrics.DbDuration))
 	if err != nil {
 		logger.Error("database initialization failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	tripRepo := triprepo.New(poolDB)
-	telemetry.SetActiveTripsProvider(tripRepo.CountActiveTrips)
+	instrumentation.SetActiveTripsProvider(tripRepo.CountActiveTrips)
 	posRepo := positionrepo.New(poolDB)
 	var pushClient interface {
 		positions.PushGateway
@@ -95,7 +96,7 @@ func main() {
 		logger.Error("push initialization failed", "error", err)
 		os.Exit(1)
 	}
-	m := telemetry.GlobalMetrics
+	m := instrumentation.Metrics
 	workerMetrics := positions.Metrics{StaleChecks: m.StaleChecks, QueueSize: m.PositionQueueSize, ActiveWorkers: m.PositionWorkersActive, PositionRequests: m.PositionRequests, RequestDuration: m.PositionRequestDuration}
 	workPool, err := positions.New(ctx, workers, queueSize, pushTimeout, checkInterval, pushClient, logger, workerMetrics, otel.Tracer("trip-service/positions"))
 	if err != nil {
@@ -158,7 +159,7 @@ func main() {
 	go func() { defer close(consumerDone); consumer.Run(consumerCtx) }()
 	position := &streampositions.PositionNotifier{Next: positionuc.New(posRepo, txManager, workPool, nil, m.PositionsSaved), Hub: positionHub}
 	positionHandler := positionhttp.New(position)
-	router := httpDelivery.NewRouter(httpDelivery.RouterDeps{CreateHandler: createhttp.New(create), GetHandler: gethttp.New(get), FinishHandler: finishhttp.New(completion), DB: poolDB, Logger: logger, PositionSave: positionHandler.Save, PositionList: positionHandler.List, ReadinessTimeout: durationEnv("READINESS_TIMEOUT", 2*time.Second)})
+	router := httpDelivery.NewRouter(httpDelivery.RouterDeps{Tracer: telemetry.Tracer(), RequestDuration: m.HTTPDuration, ActiveRequests: m.HTTPActiveReq, CreateHandler: createhttp.New(create), GetHandler: gethttp.New(get), FinishHandler: finishhttp.New(completion), DB: poolDB, Logger: logger, PositionSave: positionHandler.Save, PositionList: positionHandler.List, ReadinessTimeout: durationEnv("READINESS_TIMEOUT", 2*time.Second)})
 	grpcServer, err := grpcDelivery.New(logger, create, get, completion, position, position, watchpositions.New(get, positionHub))
 	if err != nil {
 		logger.Error("gRPC initialization failed", "error", err)
@@ -193,13 +194,13 @@ func main() {
 	case err := <-serverErr:
 		logger.Error("server failed", slog.String("error", err.Error()))
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		shutdownService(shutdownCtx, server, grpcServer, positionHub.Close, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
+		shutdownService(shutdownCtx, server, grpcServer, positionHub.Close, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, instrumentation.Shutdown, poolDB, logger)
 		cancel()
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // Cleanup has completed; report the server failure to the caller.
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	shutdownService(shutdownCtx, server, grpcServer, positionHub.Close, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, cleanupTelemetry, poolDB, logger)
+	shutdownService(shutdownCtx, server, grpcServer, positionHub.Close, stopConsumer, consumerDone, producer, stopScanner, scannerDone, workPool, pushClient, instrumentation.Shutdown, poolDB, logger)
 	logger.Info("service stopped")
 }
 
@@ -248,7 +249,7 @@ func shutdownService(
 	case <-consumerDone:
 	case <-ctx.Done():
 		logger.Error("consumer shutdown timed out")
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // Enforce the shutdown deadline even if a consumer cannot stop.
 	}
 	stopScanner()
 	<-scannerDone

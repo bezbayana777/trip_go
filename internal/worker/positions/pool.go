@@ -1,3 +1,4 @@
+// Package positions scans stale trips and schedules bounded position requests.
 package positions
 
 import (
@@ -16,15 +17,23 @@ import (
 	"github.com/bezbayana777/trip_go/internal/infra/telemetry"
 )
 
+const (
+	queueDropped   = "dropped"
+	queueDuplicate = "duplicate"
+)
+
+// PushGateway asks a driver to report the position of a trip.
 type PushGateway interface {
 	RequestPosition(context.Context, uuid.UUID, uuid.UUID) error
 }
 
+// PoolClock supplies time and timers for per-trip request rate limiting.
 type PoolClock interface {
 	Now() time.Time
 	NewTimer(time.Duration) Timer
 }
 
+// Timer provides timer events and cancellation for worker waits.
 type Timer interface {
 	C() <-chan time.Time
 	Stop() bool
@@ -40,11 +49,13 @@ func (realPoolClock) NewTimer(d time.Duration) Timer { return realTimer{timer: t
 func (t realTimer) C() <-chan time.Time              { return t.timer.C }
 func (t realTimer) Stop() bool                       { return t.timer.Stop() }
 
+// Task identifies a trip position request and its originating trace.
 type Task struct {
 	TripID, DriverID uuid.UUID
 	TraceLink        trace.SpanContext
 }
 
+// Metrics contains queue, worker and position-request instruments.
 type Metrics struct {
 	StaleChecks      metric.Int64Counter
 	QueueSize        metric.Int64ObservableGauge
@@ -53,6 +64,7 @@ type Metrics struct {
 	RequestDuration  metric.Float64Histogram
 }
 
+// Pool processes position requests with bounded workers and queue capacity.
 type Pool struct {
 	queue                  chan Task
 	mu                     sync.Mutex
@@ -80,6 +92,7 @@ type Pool struct {
 	scannerStopped         bool
 }
 
+// New starts a worker pool with validated limits and injected dependencies.
 func New(parent context.Context, workers, capacity int, timeout, checkInterval time.Duration, push PushGateway, logger *slog.Logger, metrics Metrics, tracer trace.Tracer, clocks ...PoolClock) (*Pool, error) {
 	if workers < 1 || capacity < 1 || timeout <= 0 || checkInterval <= 0 || push == nil {
 		return nil, fmt.Errorf("invalid position worker configuration")
@@ -105,40 +118,44 @@ func New(parent context.Context, workers, capacity int, timeout, checkInterval t
 	return p, nil
 }
 
+// QueueSize returns the current number of queued requests.
 func (p *Pool) QueueSize() int64 { return int64(len(p.queue)) }
 
+// ActiveWorkers returns the number of workers currently handling requests.
 func (p *Pool) ActiveWorkers() int64 {
 	p.activeMu.Lock()
 	defer p.activeMu.Unlock()
 	return p.active
 }
 
+// Enqueue queues a stale trip using the pool context.
 func (p *Pool) Enqueue(t domain.StaleTrip) string {
 	return p.EnqueueContext(p.ctx, t)
 }
 
+// EnqueueContext queues a trip without blocking and reports the queue outcome.
 func (p *Pool) EnqueueContext(ctx context.Context, t domain.StaleTrip) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.scannerStopped {
-		p.recordCheck("dropped")
-		return "dropped"
+		p.recordCheck(queueDropped)
+		return queueDropped
 	}
 	if !p.accepting {
-		p.recordCheck("dropped")
-		return "dropped"
+		p.recordCheck(queueDropped)
+		return queueDropped
 	}
 	if _, ok := p.pending[t.ID]; ok {
-		p.recordCheck("duplicate")
-		return "duplicate"
+		p.recordCheck(queueDuplicate)
+		return queueDuplicate
 	}
 	if _, ok := p.canceled[t.ID]; ok {
-		p.recordCheck("duplicate")
-		return "duplicate"
+		p.recordCheck(queueDuplicate)
+		return queueDuplicate
 	}
 	if _, ok := p.inFlight[t.ID]; ok {
-		p.recordCheck("duplicate")
-		return "duplicate"
+		p.recordCheck(queueDuplicate)
+		return queueDuplicate
 	}
 	p.pending[t.ID] = struct{}{}
 	select {
@@ -147,14 +164,15 @@ func (p *Pool) EnqueueContext(ctx context.Context, t domain.StaleTrip) string {
 		return "queued"
 	default:
 		delete(p.pending, t.ID)
-		p.recordCheck("dropped")
+		p.recordCheck(queueDropped)
 		if p.logger != nil {
 			p.logger.Warn("position request queue full", slog.String("trip_id", t.ID.String()))
 		}
-		return "dropped"
+		return queueDropped
 	}
 }
 
+// Cancel invalidates a pending request for the trip.
 func (p *Pool) Cancel(tripID uuid.UUID) {
 	p.mu.Lock()
 	_, waiting := p.pending[tripID]
@@ -282,6 +300,7 @@ func (p *Pool) send(task Task) {
 	p.mu.Unlock()
 }
 
+// StopScanner prevents new scans and stops accepting queued requests.
 func (p *Pool) StopScanner() {
 	p.mu.Lock()
 	p.accepting = false
@@ -289,6 +308,7 @@ func (p *Pool) StopScanner() {
 	p.mu.Unlock()
 }
 
+// BeginScan registers a scan unless scanner shutdown has started.
 func (p *Pool) BeginScan() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -298,8 +318,11 @@ func (p *Pool) BeginScan() bool {
 	p.scanWG.Add(1)
 	return true
 }
+
+// EndScan marks a registered scan as finished.
 func (p *Pool) EndScan() { p.scanWG.Done() }
 
+// Stop stops accepting tasks and waits for workers within the shutdown context.
 func (p *Pool) Stop(ctx context.Context) error {
 	p.StopScanner()
 	p.stopOnce.Do(func() {
@@ -323,4 +346,5 @@ func (p *Pool) Stop(ctx context.Context) error {
 	}
 }
 
+// Close cancels the worker pool context.
 func (p *Pool) Close() { p.cancel() }
